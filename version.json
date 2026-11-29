@@ -1,13 +1,13 @@
 {
-  "version": "1.0.35",
-  "tag": "v1.0.35",
-  "notes": "## v1.0.35 更新说明\n\n- 修复 SOOP 直播间播放地址获取失败（接口返回 text/html 导致解析异常）",
+  "version": "1.0.36",
+  "tag": "v1.0.36",
+  "notes": "## v1.0.36 更新说明\n\n- 修复 Stripchat 直播间播放失败（本地代理请求上游返回 502）",
   "released": "2026-11-22",
   "assets": {
     "windows": {
-      "zip": "simple_live_app-1.0.35+10035-windows.zip",
-      "msix": "simple_live_app-1.0.35+10035-windows.msix"
+      "zip": "simple_live_app-1.0.36+10036-windows.zip",
+      "msix": "simple_live_app-1.0.36+10036-windows.msix"
     }
   },
-  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.35"
+  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.36"
 }
