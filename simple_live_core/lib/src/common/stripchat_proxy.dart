@@ -79,7 +79,7 @@ class StripchatProxy {
 
       final upstream = await _fetchText(target);
       if (upstream == null || upstream.statusCode != 200) {
-        CoreLog.e("[StripchatProxy] 上游请求失败: status=${upstream?.statusCode} url=$target");
+        CoreLog.error("[StripchatProxy] 上游请求失败: status=${upstream?.statusCode} url=$target");
         response.statusCode = HttpStatus.badGateway;
         response.write("Upstream error");
         await response.close();
@@ -96,12 +96,12 @@ class StripchatProxy {
         outText = rewritten.text;
       } catch (e) {
         // 解密改写失败时降级返回原始 playlist，至少不让播放器拿到 502 黑屏。
-        CoreLog.e("[StripchatProxy] rewritePlaylist 异常，回退原始内容: $e");
+        CoreLog.error("[StripchatProxy] rewritePlaylist 异常，回退原始内容: $e");
         outText = upstream.body;
       }
       // 兜底：内容为空也返回 200 + 原始内容，避免 502。
       if (outText.trim().isEmpty) {
-        CoreLog.e("[StripchatProxy] 改写结果为空，回退原始内容");
+        CoreLog.error("[StripchatProxy] 改写结果为空，回退原始内容");
         outText = upstream.body;
       }
       final bytes = utf8.encode(outText);
@@ -142,7 +142,7 @@ class StripchatProxy {
       );
       return _UpstreamText(200, text);
     } catch (e) {
-      CoreLog.e("[StripchatProxy] _fetchText 异常: $e url=$url");
+      CoreLog.error("[StripchatProxy] _fetchText 异常: $e url=$url");
       return null;
     }
   }
