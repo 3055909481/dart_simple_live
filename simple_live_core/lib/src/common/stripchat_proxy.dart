@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'core_log.dart';
+import 'http_client.dart' as app_http;
 import 'stripchat_mouflon.dart';
 
 /// Stripchat 本地 HLS 解密代理。
@@ -77,6 +79,7 @@ class StripchatProxy {
 
       final upstream = await _fetchText(target);
       if (upstream == null || upstream.statusCode != 200) {
+        CoreLog.e("[StripchatProxy] 上游请求失败: status=${upstream?.statusCode} url=$target");
         response.statusCode = HttpStatus.badGateway;
         response.write("Upstream error");
         await response.close();
@@ -84,17 +87,33 @@ class StripchatProxy {
       }
 
       final lowLatency = request.uri.queryParameters["ll"] == "1";
-      final rewritten = StripchatMouflon.rewritePlaylist(
-        upstream.body,
-        lowLatency: lowLatency,
-      );
+      String outText;
+      try {
+        final rewritten = StripchatMouflon.rewritePlaylist(
+          upstream.body,
+          lowLatency: lowLatency,
+        );
+        outText = rewritten.text;
+      } catch (e) {
+        // 解密改写失败时降级返回原始 playlist，至少不让播放器拿到 502 黑屏。
+        CoreLog.e("[StripchatProxy] rewritePlaylist 异常，回退原始内容: $e");
+        outText = upstream.body;
+      }
+      // 兜底：内容为空也返回 200 + 原始内容，避免 502。
+      if (outText.trim().isEmpty) {
+        CoreLog.e("[StripchatProxy] 改写结果为空，回退原始内容");
+        outText = upstream.body;
+      }
+      final bytes = utf8.encode(outText);
       response.statusCode = HttpStatus.ok;
       response.headers.set(
         HttpHeaders.contentTypeHeader,
         "application/vnd.apple.mpegurl",
       );
       response.headers.set(HttpHeaders.cacheControlHeader, "no-cache");
-      response.write(rewritten.text);
+      // 显式 Content-Length：避免 curl/libmpv 对 chunked 响应的写入异常。
+      response.headers.set(HttpHeaders.contentLengthHeader, bytes.length);
+      response.add(bytes);
       await response.close();
     } catch (_) {
       try {
@@ -107,21 +126,24 @@ class StripchatProxy {
 
   HttpResponse responseOf(HttpRequest request) => request.response;
 
-  /// 用 dart:io 直接请求上游文本，保留状态码。
+  /// 请求上游文本，保留状态码。
+  ///
+  /// 优先复用 Dio(HttpClient.instance)——它已验证能成功访问 doppiocdn
+  /// （master playlist 解析走的就是 Dio）。裸 dart:io HttpClient 在部分
+  /// 网络/TLS 环境下握手失败，导致代理误报 502。
   Future<_UpstreamText?> _fetchText(String url) async {
-    final client = HttpClient();
     try {
-      final uri = Uri.parse(url);
-      final request = await client.getUrl(uri);
-      request.headers.set(HttpHeaders.userAgentHeader, _browserUa);
-      request.headers.set(HttpHeaders.refererHeader, "https://stripchat.com/");
-      final resp = await request.close();
-      final body = await resp.transform(utf8.decoder).join();
-      return _UpstreamText(resp.statusCode, body);
-    } catch (_) {
+      final text = await app_http.HttpClient.instance.getText(
+        url,
+        header: {
+          HttpHeaders.userAgentHeader: _browserUa,
+          HttpHeaders.refererHeader: "https://stripchat.com/",
+        },
+      );
+      return _UpstreamText(200, text);
+    } catch (e) {
+      CoreLog.e("[StripchatProxy] _fetchText 异常: $e url=$url");
       return null;
-    } finally {
-      client.close();
     }
   }
 
