@@ -1,13 +1,13 @@
 {
-  "version": "1.0.36",
-  "tag": "v1.0.36",
-  "notes": "## v1.0.36 更新说明\n\n- 修复 Stripchat 直播间播放失败（本地代理请求上游返回 502）",
+  "version": "1.0.37",
+  "tag": "v1.0.37",
+  "notes": "## v1.0.37 更新说明\n\n- 修复 Stripchat 播放失败：doppiocdn.com 域名在国内不可达，自动切换 .media 后缀",
   "released": "2026-11-22",
   "assets": {
     "windows": {
-      "zip": "simple_live_app-1.0.36+10036-windows.zip",
-      "msix": "simple_live_app-1.0.36+10036-windows.msix"
+      "zip": "simple_live_app-1.0.37+10037-windows.zip",
+      "msix": "simple_live_app-1.0.37+10037-windows.msix"
     }
   },
-  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.36"
+  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.37"
 }
