@@ -128,23 +128,33 @@ class StripchatProxy {
 
   /// 请求上游文本，保留状态码。
   ///
-  /// 优先复用 Dio(HttpClient.instance)——它已验证能成功访问 doppiocdn
-  /// （master playlist 解析走的就是 Dio）。裸 dart:io HttpClient 在部分
-  /// 网络/TLS 环境下握手失败，导致代理误报 502。
+  /// 关键：master playlist 返回的 variant URL 用 doppiocdn.com 后缀，
+  /// 但该域名在部分网络（尤其国内）连不上；doppiocdn.media 可直连且返回相同内容。
+  /// 因此按候选域名依次尝试：原域名 → .media。
   Future<_UpstreamText?> _fetchText(String url) async {
-    try {
-      final text = await app_http.HttpClient.instance.getText(
-        url,
-        header: {
-          HttpHeaders.userAgentHeader: _browserUa,
-          HttpHeaders.refererHeader: "https://stripchat.com/",
-        },
-      );
-      return _UpstreamText(200, text);
-    } catch (e) {
-      CoreLog.error("[StripchatProxy] _fetchText 异常: $e url=$url");
-      return null;
+    final candidates = <String>[url];
+    // .com / .org / .net / .live → .media 兜底
+    final mediaUrl = url.replaceFirstMapped(
+      RegExp(r'doppiocdn\.(com|org|net|live)'),
+      (_) => 'doppiocdn.media',
+    );
+    if (mediaUrl != url) candidates.add(mediaUrl);
+
+    for (final candidate in candidates) {
+      try {
+        final text = await app_http.HttpClient.instance.getText(
+          candidate,
+          header: {
+            HttpHeaders.userAgentHeader: _browserUa,
+            HttpHeaders.refererHeader: "https://stripchat.com/",
+          },
+        );
+        return _UpstreamText(200, text);
+      } catch (e) {
+        CoreLog.error("[StripchatProxy] _fetchText 失败: $e url=$candidate");
+      }
     }
+    return null;
   }
 
   bool _isValidTarget(String url) {
@@ -159,7 +169,8 @@ class StripchatProxy {
     return host.endsWith(".doppiocdn.com") ||
         host.endsWith(".doppiocdn.org") ||
         host.endsWith(".doppiocdn.net") ||
-        host.endsWith(".doppiocdn.live");
+        host.endsWith(".doppiocdn.live") ||
+        host.endsWith(".doppiocdn.media");
   }
 
   /// 生成代理 URL，交给播放器请求。

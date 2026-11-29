@@ -148,7 +148,11 @@ class StripchatMouflon {
         targetDuration =
             int.tryParse(line.split(":").last) ?? targetDuration;
       } else if (line.startsWith("#EXT-X-MAP:")) {
-        mapLine = line;
+        // 同样替换不可达的 doppiocdn 后缀为 .media
+        mapLine = line.replaceFirstMapped(
+          RegExp(r'doppiocdn\.(com|org|net|live)'),
+          (_) => 'doppiocdn.media',
+        );
       }
       const uriTag = "#EXT-X-MOUFLON:URI:";
       if (line.startsWith(uriTag) && pdkey != null) {
@@ -222,7 +226,12 @@ class StripchatMouflon {
     if (decoded == null || decoded.isEmpty) {
       return null;
     }
-    return "${match.group(1)}${match.group(2)}_${decoded}_${match.group(4)}${match.group(5)}";
+    final rebuilt = "${match.group(1)}${match.group(2)}_${decoded}_${match.group(4)}${match.group(5)}";
+    // doppiocdn.com 后缀在部分网络不可达，.media 可直连且内容相同。
+    return rebuilt.replaceFirstMapped(
+      RegExp(r'doppiocdn\.(com|org|net|live)'),
+      (_) => 'doppiocdn.media',
+    );
   }
 
   /// 从 master playlist 中解析出 pkey 与第一个变体 URL。

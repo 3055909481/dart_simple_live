@@ -691,7 +691,9 @@ class StripchatSite implements LiveSite {
   Future<({String pkey, List<MasterVariant> variants})?> _resolveMaster(
     String modelId,
   ) async {
+    // .media 后缀在国内网络可直连，优先尝试；其余作为兜底。
     const tlds = [
+      "doppiocdn.media",
       "doppiocdn.com",
       "doppiocdn.org",
       "doppiocdn.net",
