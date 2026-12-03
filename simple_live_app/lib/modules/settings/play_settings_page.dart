@@ -324,14 +324,29 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                   () => SettingsSwitch(
                     title: "按直播间记忆音量",
                     subtitle:
-                        "开启后每个直播间单独记住音量，切换房间时自动恢复该房间上次的音量",
+                        "开启后每个直播间单独记住音量，切换房间时自动恢复该房间上次的音量；关闭时所有房间恢复为下方默认音量",
                     value: controller.roomVolumeEnable.value,
                     onChanged: (value) {
                       controller.setRoomVolumeEnable(value);
-                      // 关闭时把当前音量同步到全局，避免下次使用旧值
                       if (!value) {
-                        controller.setPlayerVolume(controller.playerVolume.value);
+                        // 关闭时清空所有房间独立音量，全部回到默认音量
+                        controller.clearRoomVolumes();
                       }
+                    },
+                  ),
+                ),
+                Obx(
+                  () => SettingsNumber(
+                    title: "默认音量",
+                    subtitle:
+                        "未单独调整过音量的直播间使用此值；关闭「按直播间记忆音量」后所有房间也恢复为此值",
+                    value: controller.playerVolume.value.round(),
+                    min: 0,
+                    max: controller.volumeBoostEnable.value ? 300 : 100,
+                    step: 1,
+                    unit: "%",
+                    onChanged: (value) {
+                      controller.setPlayerVolume(value.toDouble());
                     },
                   ),
                 ),

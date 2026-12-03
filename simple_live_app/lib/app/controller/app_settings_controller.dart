@@ -2799,6 +2799,12 @@ class AppSettingsController extends GetxController {
     );
   }
 
+  /// 清空所有房间独立音量（关闭按房间记忆时调用，全部回到默认/全局音量）。
+  void clearRoomVolumes() {
+    roomVolumes.clear();
+    _saveRoomVolumes();
+  }
+
   /// 读取指定房间的音量；未记录时回退全局音量。
   double getRoomVolume(String key) {
     if (!roomVolumeEnable.value || key.isEmpty) {

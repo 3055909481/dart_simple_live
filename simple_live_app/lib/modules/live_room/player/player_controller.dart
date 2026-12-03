@@ -2355,6 +2355,25 @@ class PlayerController extends BaseController
     final resolvedVolume = _resolvedPlayerVolume();
     effectiveVolume.value = resolvedVolume;
     player.setVolume(resolvedVolume);
+
+    // 设置页改「按直播间记忆音量」开关或「默认音量」时，当前房间立即生效：
+    // - 关闭记忆开关：清空房间音量后回到默认音量
+    // - 改默认音量：未单独配置过的房间（含当前房间）立即跟随新默认值
+    _volumeWorkers.clear();
+    _volumeWorkers.add(
+      ever<bool>(
+        AppSettingsController.instance.roomVolumeEnable,
+        (enabled) {
+          if (!enabled) unawaited(_applyResolvedPlayerVolume());
+        },
+      ),
+    );
+    _volumeWorkers.add(
+      ever<double>(
+        AppSettingsController.instance.playerVolume,
+        (_) => unawaited(_applyResolvedPlayerVolume()),
+      ),
+    );
   }
 
   StreamSubscription<String>? _errorSubscription;
@@ -2366,6 +2385,7 @@ class PlayerController extends BaseController
   StreamSubscription? _playingSubscription;
   Timer? _iosVideoOutputSyncTimer;
   Worker? _iosOriginalQualityPowerSavingWorker;
+  final List<Worker> _volumeWorkers = [];
   IosVideoOutputSize? _iosVideoOutputSize;
   int? _iosVideoSourceWidth;
   int? _iosVideoSourceHeight;
@@ -2729,6 +2749,10 @@ class PlayerController extends BaseController
     _iosVideoOutputSyncTimer?.cancel();
     _iosOriginalQualityPowerSavingWorker?.dispose();
     _iosOriginalQualityPowerSavingWorker = null;
+    for (final worker in _volumeWorkers) {
+      worker.dispose();
+    }
+    _volumeWorkers.clear();
     _iosVideoOutputSyncTimer = null;
     _surfaceHealthCheckTimer = null;
     _surfaceRecoveryToken += 1;
