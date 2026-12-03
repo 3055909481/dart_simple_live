@@ -1,13 +1,13 @@
 {
-  "version": "1.0.37",
-  "tag": "v1.0.37",
-  "notes": "## v1.0.37 更新说明\n\n- 修复 Stripchat 播放失败：doppiocdn.com 域名在国内不可达，自动切换 .media 后缀",
+  "version": "1.0.38",
+  "tag": "v1.0.38",
+  "notes": "## v1.0.38 更新说明\n\n- 播放设置新增「默认音量」配置：未单独调过音量的房间使用它；关闭按房间记忆音量时所有房间恢复为此值",
   "released": "2026-11-22",
   "assets": {
     "windows": {
-      "zip": "simple_live_app-1.0.37+10037-windows.zip",
-      "msix": "simple_live_app-1.0.37+10037-windows.msix"
+      "zip": "simple_live_app-1.0.38+10038-windows.zip",
+      "msix": "simple_live_app-1.0.38+10038-windows.msix"
     }
   },
-  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.37"
+  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.38"
 }
