@@ -34,6 +34,7 @@ on:
   push:
     tags:
       - "dev_v*"
+      - "v*"
 
 jobs:
   resolve-targets:
@@ -49,6 +50,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
           INPUT_ANDROID: ${{ inputs.build_android }}
           INPUT_IOS: ${{ inputs.build_ios }}
           INPUT_MACOS: ${{ inputs.build_macos }}
@@ -70,6 +72,12 @@ jobs:
               echo "请至少勾选一个构建目标。" >&2
               exit 1
             fi
+          elif [[ "$REF_NAME" == v* ]]; then
+            build_android=true
+            build_ios=false
+            build_macos=false
+            build_windows=true
+            build_linux=false
           else
             build_android=false
             build_ios=true
@@ -351,7 +359,7 @@ jobs:
   publish-release:
     needs: [build-android, build-ios, build-macos, build-windows, build-linux]
     # 所有 build job 都是 if 条件执行，跳过时其 result=skipped，这里只要求没有失败
-    if: ${{ !cancelled() && inputs.publish_release == true && !contains(needs.*.result, 'failure') }}
+    if: ${{ !cancelled() && (inputs.publish_release == true || (github.event_name == 'push' && startsWith(github.ref_name, 'v'))) && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
