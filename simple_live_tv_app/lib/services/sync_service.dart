@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -30,6 +31,7 @@ class SyncService extends GetxService {
   static const int httpPort = 23234;
 
   UDP? udp;
+  StreamSubscription<Datagram?>? _udpSubscription;
   final DeviceInfoPlugin deviceInfo = DeviceInfoPlugin();
   final NetworkInfo networkInfo = NetworkInfo();
   HttpServer? server;
@@ -64,20 +66,30 @@ class SyncService extends GetxService {
 
   void listenUDP() async {
     try {
+      await _udpSubscription?.cancel();
+      _udpSubscription = null;
+      udp?.close();
       udp = await UDP.bind(Endpoint.any(port: const Port(udpPort)));
       udpRunning.value = true;
       udpErrorMsg.value = "";
-      udp!.asStream().listen(
+      _udpSubscription = udp!.asStream().listen(
         (datagram) {
-          final str = String.fromCharCodes(datagram!.data);
+          if (datagram == null || datagram.data.isEmpty) {
+            return;
+          }
+          final str = utf8.decode(datagram.data, allowMalformed: true).trim();
           Log.i("Received: $str from ${datagram.address}:${datagram.port}");
           if (str.startsWith('{') && str.endsWith('}')) {
-            final data = json.decode(str);
-            if (data["type"] == "hello") {
-              if (httpRunning.value) {
-                sendInfo();
+            try {
+              final decoded = json.decode(str);
+              if (decoded is Map && decoded["type"] == "hello") {
+                if (httpRunning.value) {
+                  sendInfo();
+                }
+                return;
               }
-              return;
+            } catch (e) {
+              Log.w("Ignore invalid UDP discovery packet: $e");
             }
           } else if (str == 'Who is SimpleLive?') {
             if (httpRunning.value) {
@@ -103,18 +115,22 @@ class SyncService extends GetxService {
       Log.w("Skip UDP info broadcast: ${udpErrorMsg.value}");
       return;
     }
-    final name = await getDeviceName();
-    final data = {
-      "id": deviceId,
-      "type": "tv",
-      "name": name,
-    };
+    try {
+      final name = await getDeviceName();
+      final data = {
+        "id": deviceId,
+        "type": "tv",
+        "name": name,
+      };
 
-    await udp!.send(
-      json.encode(data).codeUnits,
-      Endpoint.broadcast(port: const Port(udpPort)),
-    );
-    Log.i("send udp info: $data");
+      await udp!.send(
+        utf8.encode(json.encode(data)),
+        Endpoint.broadcast(port: const Port(udpPort)),
+      );
+      Log.i("send udp info: $data");
+    } catch (e) {
+      Log.w("UDP info broadcast failed: $e");
+    }
   }
 
   Future<String> getLocalIP() async {
@@ -612,6 +628,8 @@ class SyncService extends GetxService {
   @override
   void onClose() {
     Log.d('SyncService close');
+    _udpSubscription?.cancel();
+    _udpSubscription = null;
     udp?.close();
     udpRunning.value = false;
     server?.close(force: true);

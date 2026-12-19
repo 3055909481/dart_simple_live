@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:simple_live_core/simple_live_core.dart';
@@ -10,6 +11,10 @@ void main(List<String> arguments) async {
   }
 
   var action = arguments.first.toLowerCase().replaceAll("-", "");
+  if (action == "h") {
+    printHelp();
+    return;
+  }
   if (arguments.length < 2) {
     print("错误的参数");
     printHelp();
@@ -24,9 +29,7 @@ void main(List<String> arguments) async {
   if (action == "i") {
     await printInfo(url);
   } else if (action == "d") {
-    printDanmaku(url);
-  } else if (action == "h") {
-    printHelp();
+    await printDanmaku(url);
   } else {
     print("未知指令:$action");
     printHelp();
@@ -52,20 +55,26 @@ Future printInfo(String url) async {
   if (detail.status) {
     print("可用清晰度：");
     var quality = await site.getPlayQualites(detail: detail);
+    if (quality.isEmpty) {
+      print("暂无可用清晰度");
+      return;
+    }
 
     for (int i = 0; i < quality.length; i++) {
       print("【${i + 1}】${quality[i].quality}");
     }
     print("请输入【】内数字，获取对应清晰度的直链");
     var input = stdin.readLineSync() ?? "";
-    print("正在获取直链...");
     var index = int.tryParse(input) ?? 0;
-    if (index > 0) {
+    if (index > 0 && index <= quality.length) {
+      print("正在获取直链...");
       var url =
           await site.getPlayUrls(detail: detail, quality: quality[index - 1]);
       for (int i = 0; i < url.urls.length; i++) {
         print("线路${i + 1}:\r\n${url.urls[i]}");
       }
+    } else {
+      print("无效的清晰度编号");
     }
   }
 }
@@ -88,13 +97,27 @@ Future printDanmaku(String url) async {
       print("${e.userName}：${e.message}");
     }
   };
+  final done = Completer<void>();
   danmaku.onClose = (String e) {
     print(e);
+    if (!done.isCompleted) {
+      done.complete();
+    }
   };
+  StreamSubscription<ProcessSignal>? sigSub;
+  try {
+    sigSub = ProcessSignal.sigint.watch().listen((_) async {
+      await danmaku.stop();
+      if (!done.isCompleted) {
+        done.complete();
+      }
+    });
+  } catch (_) {}
 
   print("【开始获取弹幕】");
   await danmaku.start(detail.danmakuData);
-  await Future(() {});
+  await done.future;
+  await sigSub?.cancel();
 }
 
 const int _maxParseDepth = 3;
@@ -145,7 +168,8 @@ Future<String?> _resolveLocation(Uri uri) async {
     if (!response.isRedirect) {
       return null;
     }
-    return response.headers.value(HttpHeaders.locationHeader);
+    final location = response.headers.value(HttpHeaders.locationHeader);
+    return location == null ? null : uri.resolve(location).toString();
   } catch (e) {
     return null;
   } finally {

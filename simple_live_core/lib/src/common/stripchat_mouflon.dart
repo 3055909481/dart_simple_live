@@ -38,12 +38,12 @@ class StripchatMouflon {
   static final Map<String, String> _keys = Map.from(_builtinKeys);
   static bool _refreshStarted = false;
   static DateTime? _lastRefresh;
+  static Future<int>? _refreshInFlight;
 
-  /// 历史分片缓存：Stripchat 上游 playlist 仅保留约 3 个分片（~6 秒），
-  /// 对 mpv 等播放器窗口太短，容易停顿/闪屏。这里缓存已解密的分片，
-  /// 重写 playlist 时补足窗口，给播放器更充足的缓冲。
-  static final Map<int, String> _segmentCache = {};
+  /// 历史分片缓存：按流隔离（最多 16 个流），避免切换/并发流互相污染。
+  static final Map<String, Map<int, String>> _segmentCaches = {};
   static const int _maxSegmentCache = 60;
+  static const int _maxStreams = 16;
 
   /// 输出 playlist 时保留的分片数量（含历史）。
   static const int _outputWindow = 12;
@@ -52,7 +52,13 @@ class StripchatMouflon {
   static const int _lowLatencyWindow = 3;
 
   /// 清空分片缓存（切换房间/清晰度时调用）。
-  static void clearSegmentCache() => _segmentCache.clear();
+  static void clearSegmentCache([String? cacheKey]) {
+    if (cacheKey == null) {
+      _segmentCaches.clear();
+    } else {
+      _segmentCaches.remove(cacheKey);
+    }
+  }
 
   /// 当前可用密钥数量。
   static int get keyCount => _keys.length;
@@ -61,6 +67,9 @@ class StripchatMouflon {
 
   /// 启动后台密钥刷新（幂等）。失败时保留内置密钥。
   static void ensureKeysRefreshed() {
+    if (_refreshInFlight != null) {
+      return;
+    }
     if (_refreshStarted) {
       final last = _lastRefresh;
       if (last != null &&
@@ -69,11 +78,26 @@ class StripchatMouflon {
       }
     }
     _refreshStarted = true;
-    refreshKeys().catchError((_) {});
+    refreshKeys().catchError((_) => _keys.length);
   }
 
   /// 从公开仓库刷新密钥，合并进本地表。
-  static Future<int> refreshKeys() async {
+  static Future<int> refreshKeys() {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final future = _doRefreshKeys();
+    _refreshInFlight = future;
+    future.whenComplete(() {
+      if (identical(_refreshInFlight, future)) {
+        _refreshInFlight = null;
+      }
+    });
+    return future;
+  }
+
+  static Future<int> _doRefreshKeys() async {
     try {
       final result = await HttpClient.instance.getText(
         _keySource,
@@ -120,6 +144,7 @@ class StripchatMouflon {
     String playlist, {
     Map<String, String>? keyOverride,
     bool lowLatency = false,
+    String? cacheKey,
   }) {
     final keys = keyOverride ?? _keys;
     final outputWindow = lowLatency ? _lowLatencyWindow : _outputWindow;
@@ -142,6 +167,7 @@ class StripchatMouflon {
     String? mapLine;
     var targetDuration = 2;
     var decrypted = 0;
+    final pendingSegments = <int, String>{};
 
     for (final line in lines) {
       if (line.startsWith("#EXT-X-TARGETDURATION:")) {
@@ -160,11 +186,19 @@ class StripchatMouflon {
         final decoded = _decryptUri(uri, pdkey);
         final seq = _extractSequence(uri);
         if (decoded != null && seq != null) {
-          _segmentCache[seq] = decoded;
+          pendingSegments[seq] = decoded;
           decrypted += 1;
         }
       }
     }
+
+    final resolvedKey = cacheKey ?? mapLine ?? 'default';
+    if (!_segmentCaches.containsKey(resolvedKey) &&
+        _segmentCaches.length >= _maxStreams) {
+      _segmentCaches.remove(_segmentCaches.keys.first);
+    }
+    final segmentCache = _segmentCaches.putIfAbsent(resolvedKey, () => {});
+    segmentCache.addAll(pendingSegments);
 
     if (mapLine != null) {
       head.add("#EXT-X-VERSION:6");
@@ -174,15 +208,15 @@ class StripchatMouflon {
     }
 
     // 3) 裁剪缓存
-    if (_segmentCache.length > _maxSegmentCache) {
-      final allKeys = _segmentCache.keys.toList()..sort();
-      for (final key in allKeys.take(_segmentCache.length - _maxSegmentCache)) {
-        _segmentCache.remove(key);
+    if (segmentCache.length > _maxSegmentCache) {
+      final allKeys = segmentCache.keys.toList()..sort();
+      for (final key in allKeys.take(segmentCache.length - _maxSegmentCache)) {
+        segmentCache.remove(key);
       }
     }
 
     // 4) 从缓存取最近窗口，重新生成分片列表
-    final sortedKeys = _segmentCache.keys.toList()..sort();
+    final sortedKeys = segmentCache.keys.toList()..sort();
     if (sortedKeys.isEmpty) {
       return (text: head.join('\n'), decrypted: decrypted);
     }
@@ -195,7 +229,7 @@ class StripchatMouflon {
     result.add("#EXT-X-MEDIA-SEQUENCE:$firstSeq");
     for (final seq in windowKeys) {
       result.add("#EXTINF:$targetDuration.000");
-      result.add(_segmentCache[seq]!);
+      result.add(segmentCache[seq]!);
     }
 
     return (text: result.join('\n'), decrypted: decrypted);

@@ -1729,10 +1729,13 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     SmartDialog.showToast("已设置标签：$tagName");
   }
 
+  int _resetRoomGeneration = 0;
+
   void resetRoom(Site site, String roomId) async {
     if (this.site == site && this.roomId == roomId) {
       return;
     }
+    final gen = ++_resetRoomGeneration;
 
     rxSite.value = site;
     rxRoomId.value = roomId;
@@ -1755,6 +1758,9 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
 
     // 停止播放
     await player.stop();
+    if (gen != _resetRoomGeneration || _roomDisposed || isClosed) {
+      return;
+    }
 
     // 清掉上一间房的信息再加载，避免加载失败时残留旧房标题/头像
     detail.value = null;
@@ -1870,6 +1876,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     clearLiveEventFlow();
     _cancelDanmakuFlushTimer();
     _hideVolumeOSDTimer?.cancel();
+    focusNode.dispose();
 
     danmakuController = null;
     super.onClose();

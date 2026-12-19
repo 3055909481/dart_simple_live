@@ -191,4 +191,10 @@ class LocalSyncController extends BaseController {
       ),
     );
   }
+
+  @override
+  void onClose() {
+    addressController.dispose();
+    super.onClose();
+  }
 }

@@ -47,34 +47,40 @@ class LiveRoomPage extends GetView<LiveRoomController> {
         key.logicalKey == LogicalKeyboardKey.backspace ||
         key.logicalKey == LogicalKeyboardKey.goBack ||
         key.logicalKey == LogicalKeyboardKey.browserBack) {
+      if (key is! KeyDownEvent) return;
       requestExitPlayer();
       return;
     }
     // 遥控器媒体键：播放/暂停
     if (key.logicalKey == LogicalKeyboardKey.mediaPlayPause) {
+      if (key is! KeyDownEvent) return;
       controller.togglePlayPause();
       return;
     }
     if (key.logicalKey == LogicalKeyboardKey.mediaPlay) {
+      if (key is! KeyDownEvent) return;
       if (controller.userPaused.value) {
         controller.togglePlayPause();
       }
       return;
     }
     if (key.logicalKey == LogicalKeyboardKey.mediaPause) {
+      if (key is! KeyDownEvent) return;
       if (!controller.userPaused.value) {
         controller.togglePlayPause();
       }
       return;
     }
-    // 遥控器音量键：调节播放器音量 0-300（部分电视盒子会在系统层拦截
-    // 该键，此时可用设置面板中的"音量"项调节）
+    // 音量键允许长按连发，其余按键仅响应 KeyDownEvent
     if (key.logicalKey == LogicalKeyboardKey.audioVolumeUp) {
       controller.adjustVolume(5);
       return;
     }
     if (key.logicalKey == LogicalKeyboardKey.audioVolumeDown) {
       controller.adjustVolume(-5);
+      return;
+    }
+    if (key is! KeyDownEvent) {
       return;
     }
     // 点击OK、Enter、Select键：按"OK键行为"设置触发暂停/继续或显示/隐藏控制栏
@@ -258,12 +264,12 @@ class LiveRoomPage extends GetView<LiveRoomController> {
               ),
             ),
           ),
-        Obx(
-          () => Visibility(
-            visible: controller.autoExitEnable.value,
-            child: Positioned(
-              right: 24,
-              top: 24,
+        Positioned(
+          right: 24,
+          top: 24,
+          child: Obx(
+            () => Visibility(
+              visible: controller.autoExitEnable.value,
               child: Text(
                 "${parseDuration(controller.countdown.value)}后自动关闭",
                 style: AppStyle.textStyleWhite,

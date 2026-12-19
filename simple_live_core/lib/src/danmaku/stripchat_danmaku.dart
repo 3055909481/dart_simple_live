@@ -54,6 +54,7 @@ class StripchatDanmaku implements LiveDanmaku {
   WebScoketUtils? _ws;
   StripchatDanmakuArgs? _args;
   int _nextId = 1;
+  int _connectRequestId = 1;
   bool _connected = false;
   final Set<String> _seenMessages = {};
   final List<String> _seenOrder = [];
@@ -129,8 +130,8 @@ class StripchatDanmaku implements LiveDanmaku {
         msg.containsKey('connect') ||
         msg.containsKey('subscribe')) {
       final id = msg['id'];
-      if (id is int && id == 1) {
-        // connect ack → 订阅房间频道（id=2）
+      if ((id is int && id == _connectRequestId) || msg.containsKey('connect')) {
+        // connect ack → 订阅房间频道
         final subId = _nextId++;
         _sendLine(jsonEncode({
           'subscribe': {'channel': 'newChatMessage@${_args!.modelId}'},
@@ -164,6 +165,7 @@ class StripchatDanmaku implements LiveDanmaku {
 
   void _sendConnect(String token) {
     final id = _nextId++;
+    _connectRequestId = id;
     _sendLine(jsonEncode({
       'connect': {'token': token, 'name': 'js'},
       'id': id,

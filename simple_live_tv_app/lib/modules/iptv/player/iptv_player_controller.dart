@@ -52,23 +52,36 @@ class IptvPlayerController extends GetxController {
     super.onInit();
   }
 
+  final List<StreamSubscription<dynamic>> _playerSubscriptions = [];
+  bool _disposed = false;
+
   Future<void> _setup() async {
     await MpvOptionsService.applyToPlayer(player);
-    player.stream.error.listen((msg) {
-      Log.w("IPTV播放失败: $msg");
-      _autoSwitchOnFailure("播放失败");
-    });
-    player.stream.volume.listen((v) => currentVolume.value = v);
+    if (_disposed || isClosed) {
+      return;
+    }
+    _playerSubscriptions.add(
+      player.stream.error.listen((msg) {
+        Log.w("IPTV播放失败: $msg");
+        _autoSwitchOnFailure("播放失败");
+      }),
+    );
+    _playerSubscriptions.add(
+      player.stream.volume.listen((v) => currentVolume.value = v),
+    );
     // 监听缓冲状态：超8秒先重载当前线路，重载后仍在缓冲则自动换线
-    player.stream.buffering.listen((buffering) {
-      _bufferingTimer?.cancel();
-      if (buffering) {
-        _bufferingTimer = Timer(const Duration(seconds: 8), _onBufferingTimeout);
-      } else {
-        // 缓冲恢复，当前线路恢复正常
-        _bufferReloadCount = 0;
-      }
-    });
+    _playerSubscriptions.add(
+      player.stream.buffering.listen((buffering) {
+        _bufferingTimer?.cancel();
+        if (buffering) {
+          _bufferingTimer =
+              Timer(const Duration(seconds: 8), _onBufferingTimeout);
+        } else {
+          // 缓冲恢复，当前线路恢复正常
+          _bufferReloadCount = 0;
+        }
+      }),
+    );
     WakelockPlus.enable();
     play(currentIndex);
     showControls();
@@ -80,6 +93,11 @@ class IptvPlayerController extends GetxController {
   void play(int index) {
     if (index < 0 || index >= channels.length) return;
     currentIndex = index;
+    if (currentChannel.lines.isEmpty) {
+      currentTitle.value = currentChannel.name;
+      SmartDialog.showToast("当前频道暂无可用线路");
+      return;
+    }
     currentLineIndex = _initialLineIndex();
     _failedLineUrls.clear();
     _bufferReloadCount = 0;
@@ -137,10 +155,17 @@ class IptvPlayerController extends GetxController {
       final batch = urls.skip(i).take(concurrency).toList();
       await Future.wait(batch.map((url) async {
         final sw = Stopwatch()..start();
+        final cancelToken = CancelToken();
         try {
-          await dio.get(url);
+          final resp = await dio.get<ResponseBody>(
+            url,
+            cancelToken: cancelToken,
+            options: Options(responseType: ResponseType.stream),
+          );
           final ms = sw.elapsedMilliseconds;
-          _recordProbe(url, ms < 2000 ? 1 : 2, ms);
+          cancelToken.cancel();
+          final statusCode = resp.statusCode ?? 0;
+          _recordProbe(url, statusCode > 0 && ms < 2000 ? 1 : 2, ms);
         } catch (e) {
           final ms = sw.elapsedMilliseconds;
           // 403/401但能连通也算可用，仅网络超时/连接失败标红
@@ -277,13 +302,26 @@ class IptvPlayerController extends GetxController {
 
   @override
   void onClose() {
+    _disposed = true;
     _hideTimer?.cancel();
     _bufferingTimer?.cancel();
     _probeCancelled = true;
-    _probeDio?.close();
+    _probeDio?.close(force: true);
     _probeDio = null;
-    player.dispose();
+    for (final sub in _playerSubscriptions) {
+      sub.cancel();
+    }
+    _playerSubscriptions.clear();
+    unawaited(() async {
+      try {
+        await player.stop();
+      } catch (_) {}
+      try {
+        await player.dispose();
+      } catch (_) {}
+    }());
     WakelockPlus.disable();
     focusNode.dispose();
+    super.onClose();
   }
 }

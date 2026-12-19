@@ -49,20 +49,22 @@ class IptvPlayerPage extends GetView<IptvPlayerController> {
     if (key is KeyUpEvent) return;
     final logical = key.logicalKey;
 
-    if (logical == LogicalKeyboardKey.escape || logical == LogicalKeyboardKey.backspace) {
-      Get.back();
-      return;
-    }
-    if (logical == LogicalKeyboardKey.mediaPlayPause || logical == LogicalKeyboardKey.select) {
-      controller.togglePlayPause();
-      return;
-    }
     if (logical == LogicalKeyboardKey.audioVolumeUp) {
       controller.setVolume((controller.currentVolume.value + 5).clamp(0, 100));
       return;
     }
     if (logical == LogicalKeyboardKey.audioVolumeDown) {
       controller.setVolume((controller.currentVolume.value - 5).clamp(0, 100));
+      return;
+    }
+    if (key is! KeyDownEvent) return;
+
+    if (logical == LogicalKeyboardKey.escape || logical == LogicalKeyboardKey.backspace) {
+      Get.back();
+      return;
+    }
+    if (logical == LogicalKeyboardKey.mediaPlayPause || logical == LogicalKeyboardKey.select) {
+      controller.togglePlayPause();
       return;
     }
     if (logical == LogicalKeyboardKey.arrowUp || logical == LogicalKeyboardKey.arrowLeft) {

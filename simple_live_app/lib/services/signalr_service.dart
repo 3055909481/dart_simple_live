@@ -354,6 +354,8 @@ class SignalRService {
     _stopHeartbeat();
     _subscription?.cancel();
     _channel?.sink.close();
+    _httpClient?.close(force: true);
+    _httpClient = null;
   }
 
   Future<Resp<T>> _sendRequest<T>({
@@ -453,8 +455,10 @@ class SignalRService {
           _emitBoolString(data, _onIptvFavoriteStreamController);
           break;
         case "roomDestroyed":
-          _onRoomDestroyedStreamController
-              .add(data["reason"]?.toString() ?? "");
+          if (!_onRoomDestroyedStreamController.isClosed) {
+            _onRoomDestroyedStreamController
+                .add(data["reason"]?.toString() ?? "");
+          }
           break;
         case "userUpdated":
           final users = data["users"];
@@ -467,7 +471,9 @@ class SignalRService {
               break;
             }
           }
-          _onRoomUserUpdatedStreamController.add(roomUsers);
+          if (!_onRoomUserUpdatedStreamController.isClosed) {
+            _onRoomUserUpdatedStreamController.add(roomUsers);
+          }
           break;
       }
     } catch (e) {
@@ -481,6 +487,9 @@ class SignalRService {
   ) {
     final payload = message["payload"];
     if (payload is! Map) {
+      return;
+    }
+    if (controller.isClosed) {
       return;
     }
     controller.add(RoomSyncPayload.fromMap(Map<String, dynamic>.from(payload)));

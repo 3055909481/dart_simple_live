@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,6 +28,8 @@ class SyncService extends GetxService {
   static SyncService get instance => Get.find<SyncService>();
 
   UDP? udp;
+  StreamSubscription<Datagram?>? _udpSubscription;
+  static const int _maxSyncBodyBytes = 20 * 1024 * 1024;
   RxList<SyncClinet> scanClients = <SyncClinet>[].obs;
   static const int udpPort = 23235;
   static const int httpPort = 23234;
@@ -53,10 +56,13 @@ class SyncService extends GetxService {
   /// 监听其他端UDP广播的回复
   void listenUDP() async {
     try {
+      await _udpSubscription?.cancel();
+      _udpSubscription = null;
+      udp?.close();
       udp = await UDP.bind(Endpoint.any(port: const Port(udpPort)));
       udpRunning.value = true;
       udpErrorMsg.value = "";
-      udp!.asStream().listen(
+      _udpSubscription = udp!.asStream().listen(
         listenUdp,
         onError: (Object e, StackTrace stackTrace) {
           udpRunning.value = false;
@@ -72,20 +78,34 @@ class SyncService extends GetxService {
   }
 
   void listenUdp(Datagram? datagram) {
-    var str = String.fromCharCodes(datagram!.data);
+    if (datagram == null || datagram.data.isEmpty) {
+      return;
+    }
+    final str = utf8.decode(datagram.data, allowMalformed: true).trim();
     Log.i("Received: $str from ${datagram.address}:${datagram.port}");
-    if (str.startsWith('{') && str.endsWith('}')) {
-      var data = json.decode(str);
-      //如果是自己的广播，就不处理
-      if (data['id'] == deviceId) {
+    if (!str.startsWith('{') || !str.endsWith('}')) {
+      return;
+    }
+    try {
+      final decoded = json.decode(str);
+      if (decoded is! Map) {
+        return;
+      }
+      final id = decoded['id']?.toString() ?? '';
+      final type = decoded['type']?.toString() ?? '';
+      if (id.isEmpty || id == deviceId) {
         return;
       }
       //处理Hello的广播
-      if (data["type"] == "hello") {
+      if (type == "hello") {
         //如果http服务已经启动，就回复自己的信息
         if (httpRunning.value) {
           sendInfo();
         }
+        return;
+      }
+      final name = decoded['name']?.toString() ?? '';
+      if (name.isEmpty || type.isEmpty) {
         return;
       }
       // 处理其他端的广播
@@ -97,14 +117,16 @@ class SyncService extends GetxService {
       if (index == -1) {
         scanClients.add(
           SyncClinet(
-            id: data['id'],
-            name: data['name'],
+            id: id,
+            name: name,
             address: address,
             port: httpPort,
-            type: data['type'],
+            type: type,
           ),
         );
       }
+    } catch (e) {
+      Log.w("Ignore invalid UDP discovery packet: $e");
     }
   }
 
@@ -114,16 +136,20 @@ class SyncService extends GetxService {
       Log.w("Skip UDP hello broadcast: ${udpErrorMsg.value}");
       return;
     }
-    await udp!.send(
-      json.encode({
-        "id": deviceId,
-        "type": "hello",
-      }).codeUnits,
-      Endpoint.broadcast(
-        port: const Port(udpPort),
-      ),
-    );
-    Log.i("send udp: hello");
+    try {
+      await udp!.send(
+        utf8.encode(json.encode({
+          "id": deviceId,
+          "type": "hello",
+        })),
+        Endpoint.broadcast(
+          port: const Port(udpPort),
+        ),
+      );
+      Log.i("send udp: hello");
+    } catch (e) {
+      Log.w("UDP hello broadcast failed: $e");
+    }
   }
 
   /// UDP广播自身信息
@@ -132,26 +158,25 @@ class SyncService extends GetxService {
       Log.w("Skip UDP info broadcast: ${udpErrorMsg.value}");
       return;
     }
-    //var ip = await getLocalIP();
+    try {
+      var name = await getDeviceName();
 
-    var name = await getDeviceName();
+      var data = {
+        "id": deviceId,
+        "type": Platform.operatingSystem,
+        "name": name,
+      };
 
-    var data = {
-      "id": deviceId,
-      "type": Platform.operatingSystem,
-      //'version': Utils.packageInfo.version,
-      "name": name,
-      //"address": ip,
-      //"port": httpPort,
-    };
-
-    await udp!.send(
-      json.encode(data).codeUnits,
-      Endpoint.broadcast(
-        port: const Port(udpPort),
-      ),
-    );
-    Log.i("send udp info: $data");
+      await udp!.send(
+        utf8.encode(json.encode(data)),
+        Endpoint.broadcast(
+          port: const Port(udpPort),
+        ),
+      );
+      Log.i("send udp info: $data");
+    } catch (e) {
+      Log.w("UDP info broadcast failed: $e");
+    }
   }
 
   Future<String> getDeviceName() async {
@@ -229,8 +254,12 @@ class SyncService extends GetxService {
       serverRouter.post('/sync/account/douyu', _syncDouyuAccountReuqest);
       serverRouter.post('/sync/account/kuaishou', _syncKuaishouAccountReuqest);
 
+      final handler = const shelf.Pipeline()
+          .addMiddleware(_syncSecurityMiddleware)
+          .addHandler(serverRouter);
+
       server = await shelf_io.serve(
-        serverRouter,
+        handler,
         InternetAddress.anyIPv4,
         httpPort,
       );
@@ -542,7 +571,7 @@ class SyncService extends GetxService {
   Future<shelf.Response> _syncBiliAccountReuqest(shelf.Request request) async {
     try {
       var body = await request.readAsString();
-      Log.d('_syncBiliAccountReuqest: $body');
+      Log.d('_syncBiliAccountReuqest');
       var jsonBody = json.decode(body);
       if (jsonBody is! Map) {
         throw const FormatException("账号数据格式不是对象");
@@ -654,9 +683,49 @@ class SyncService extends GetxService {
     );
   }
 
+  shelf.Handler _syncSecurityMiddleware(shelf.Handler innerHandler) {
+    return (shelf.Request request) async {
+      if (request.method == 'POST' && request.url.path.startsWith('sync/')) {
+        // 阻止浏览器发起的 localhost CSRF 请求
+        if (request.headers.containsKey('origin')) {
+          return shelf.Response.forbidden(
+            json.encode({'status': false, 'message': 'Forbidden origin'}),
+            headers: {'Content-Type': 'application/json'},
+          );
+        }
+        final contentType =
+            request.headers['content-type']?.toLowerCase() ?? '';
+        if (!contentType.startsWith('application/json')) {
+          return shelf.Response(
+            415,
+            body: json.encode({
+              'status': false,
+              'message': 'Unsupported Media Type: expected application/json',
+            }),
+            headers: {'Content-Type': 'application/json'},
+          );
+        }
+        final contentLength = request.contentLength;
+        if (contentLength != null && contentLength > _maxSyncBodyBytes) {
+          return shelf.Response(
+            413,
+            body: json.encode({
+              'status': false,
+              'message': 'Payload Too Large',
+            }),
+            headers: {'Content-Type': 'application/json'},
+          );
+        }
+      }
+      return innerHandler(request);
+    };
+  }
+
   @override
   void onClose() {
     Log.d('SyncService close');
+    _udpSubscription?.cancel();
+    _udpSubscription = null;
     udp?.close();
     udpRunning.value = false;
     server?.close(force: true);

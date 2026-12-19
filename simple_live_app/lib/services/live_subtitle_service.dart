@@ -394,6 +394,8 @@ class LiveSubtitleService extends GetxService {
   }
 
   /// Synchronous debug log that flushes immediately to survive native crashes.
+  static String? _dbgLogPath;
+
   static void _dbgLog(String msg) {
     try {
       final ts = DateTime.now().toIso8601String();
@@ -401,10 +403,9 @@ class LiveSubtitleService extends GetxService {
       // Write to stderr (visible when launched from console / batch redirect)
       // ignore: avoid_print
       stderr.write(line);
-      // Also append synchronously to a file next to the exe
-      final exeDir = File(Platform.resolvedExecutable).parent.path;
-      final f = File("$exeDir\\subtitle_debug.log");
-      f.writeAsStringSync(line, mode: FileMode.append, flush: true);
+      final logPath = _dbgLogPath ??
+          p.join(Directory.systemTemp.path, "simple_live_subtitle_debug.log");
+      File(logPath).writeAsStringSync(line, mode: FileMode.append, flush: true);
     } catch (_) {}
   }
 
@@ -519,6 +520,7 @@ class _DesktopLiveSubtitleEngine {
   File? _pcmFile;
   int _readOffset = 44;
   bool _decoding = false;
+  Future<void>? _activeDecode;
   bool _stopped = false;
   sherpa.OfflineRecognizer? _offlineRecognizer;
   sherpa.OnlineRecognizer? _onlineRecognizer;
@@ -575,7 +577,14 @@ class _DesktopLiveSubtitleEngine {
 
     _controller.add("正在采集直播音频");
     _pollTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
-      unawaited(_readAndDecode());
+      if (_stopped || _decoding) return;
+      final future = _readAndDecode();
+      _activeDecode = future;
+      future.whenComplete(() {
+        if (identical(_activeDecode, future)) {
+          _activeDecode = null;
+        }
+      });
     });
   }
 
@@ -684,8 +693,17 @@ class _DesktopLiveSubtitleEngine {
       if (!await _pcmFile!.exists()) {
         return;
       }
+      if (_stopped) {
+        return;
+      }
       _audioFile ??= await _pcmFile!.open(mode: FileMode.read);
+      if (_stopped) {
+        return;
+      }
       final length = await _audioFile!.length();
+      if (_stopped) {
+        return;
+      }
       var available = length - _readOffset;
       if (available <= _bytesPerSample) {
         _checkStale();
@@ -694,14 +712,26 @@ class _DesktopLiveSubtitleEngine {
       // 同步优先：积压过多说明识别没跟上直播，丢弃最旧音频只保留最新 0.7s，
       // 避免延迟越积越大、再突发解码一大块（这会造成时快时慢和叠字）。
       if (available > _keepUpBytes) {
-        final skip = available - _keepUpBytes;
+        final rawSkip = available - _keepUpBytes;
+        final skip = (rawSkip ~/ _bytesPerSample) * _bytesPerSample;
         _readOffset += skip;
-        available = _keepUpBytes;
+        available = length - _readOffset;
         // 音频出现断层，丢弃当前半句并换全新识别流，避免跨断层重复。
         _recreateOnlineStream();
       }
+      final alignedAvailable = (available ~/ _bytesPerSample) * _bytesPerSample;
+      if (alignedAvailable < _bytesPerSample) {
+        _checkStale();
+        return;
+      }
       await _audioFile!.setPosition(_readOffset);
-      final bytes = await _audioFile!.read(available);
+      if (_stopped) {
+        return;
+      }
+      final bytes = await _audioFile!.read(alignedAvailable);
+      if (_stopped) {
+        return;
+      }
       _readOffset += bytes.length;
       final samples = _pcm16ToFloat32(bytes);
       if (samples.isEmpty) {
@@ -719,7 +749,9 @@ class _DesktopLiveSubtitleEngine {
       _checkStale();
     } catch (e) {
       LiveSubtitleService._dbgLog("read/decode error: $e");
-      _controller.add("字幕识别失败：$e");
+      if (!_stopped && !_controller.isClosed) {
+        _controller.add("字幕识别失败：$e");
+      }
     } finally {
       _decoding = false;
     }
@@ -761,7 +793,10 @@ class _DesktopLiveSubtitleEngine {
   void _finalizeSegment(String segment) {
     final punctuated = _addPunctuation(segment).trim();
     if (punctuated.isNotEmpty) {
-      _finalText = (_finalText + punctuated).trim();
+      final combined = (_finalText + punctuated).trim();
+      _finalText = combined.length > _maxDisplayChars
+          ? combined.substring(combined.length - _maxDisplayChars)
+          : combined;
     }
   }
 
@@ -834,6 +869,13 @@ class _DesktopLiveSubtitleEngine {
     _stopped = true;
     _pollTimer?.cancel();
     _pollTimer = null;
+    final activeDecode = _activeDecode;
+    if (activeDecode != null) {
+      try {
+        await activeDecode;
+      } catch (_) {}
+      _activeDecode = null;
+    }
     await _audioFile?.close();
     _audioFile = null;
     await _decoder?.dispose();
@@ -851,7 +893,9 @@ class _DesktopLiveSubtitleEngine {
     if (file != null && await file.exists()) {
       unawaited(file.delete());
     }
-    await _controller.close();
+    if (!_controller.isClosed) {
+      await _controller.close();
+    }
   }
 }
 

@@ -47,6 +47,8 @@ class HuyaDanmaku implements LiveDanmaku {
 
   @override
   Future start(dynamic args) async {
+    webScoketUtils?.close();
+    webScoketUtils = null;
     danmakuArgs = args as HuyaDanmakuArgs;
     webScoketUtils = WebScoketUtils(
       url: serverUrl,
@@ -72,8 +74,9 @@ class HuyaDanmaku implements LiveDanmaku {
   }
 
   void joinRoom() {
-    var joinData =
-        getJoinData(danmakuArgs.ayyuid, danmakuArgs.topSid, danmakuArgs.topSid);
+    final subSid =
+        danmakuArgs.subSid > 0 ? danmakuArgs.subSid : danmakuArgs.topSid;
+    var joinData = getJoinData(danmakuArgs.ayyuid, danmakuArgs.topSid, subSid);
     webScoketUtils?.sendMessage(joinData);
   }
 
@@ -108,7 +111,9 @@ class HuyaDanmaku implements LiveDanmaku {
   Future stop() async {
     onMessage = null;
     onClose = null;
+    onReady = null;
     webScoketUtils?.close();
+    webScoketUtils = null;
   }
 
   void decodeMessage(List<int> data) {

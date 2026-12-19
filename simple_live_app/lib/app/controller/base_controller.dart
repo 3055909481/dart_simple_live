@@ -88,6 +88,9 @@ class BasePageController<T> extends BaseController {
       pageLoadding.value = page == 1;
 
       var result = await getData(page, pageSize);
+      if (isClosed) {
+        return;
+      }
       // 赋值数据
       if (page == 1) {
         list.value = result;
@@ -109,7 +112,9 @@ class BasePageController<T> extends BaseController {
       handleError(e, showPageError: currentPage == 1);
     } finally {
       loadding = false;
-      pageLoadding.value = false;
+      if (!isClosed) {
+        pageLoadding.value = false;
+      }
     }
   }
 
@@ -118,7 +123,7 @@ class BasePageController<T> extends BaseController {
   }
 
   void scrollToTopOrRefresh() {
-    if (scrollController.offset > 0) {
+    if (scrollController.hasClients && scrollController.offset > 0) {
       scrollController.animateTo(
         0,
         duration: const Duration(milliseconds: 200),
@@ -127,5 +132,12 @@ class BasePageController<T> extends BaseController {
     } else {
       easyRefreshController.callRefresh();
     }
+  }
+
+  @override
+  void onClose() {
+    scrollController.dispose();
+    easyRefreshController.dispose();
+    super.onClose();
   }
 }

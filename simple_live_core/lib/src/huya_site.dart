@@ -286,12 +286,11 @@ class HuyaSite implements LiveSite {
     required LiveRoomDetail detail,
     required LivePlayQuality quality,
   }) async {
-    var ls = <String>[];
-    for (var element in quality.data["urls"]) {
-      var line = element as HuyaLineModel;
-      var url = await getPlayUrl(line, quality.data["bitRate"]);
-      ls.add(url);
-    }
+    final rawUrls = quality.data["urls"] as List? ?? const [];
+    final bitRate = quality.data["bitRate"] as int? ?? 0;
+    final ls = await Future.wait(
+      rawUrls.map((element) => getPlayUrl(element as HuyaLineModel, bitRate)),
+    );
     // 最新UA需要额外验证，此方法暂时弃用
     // var ua = await getHuYaUA();
     return LivePlayUrl(urls: ls, headers: {"user-agent": HYSDK_UA});
@@ -334,9 +333,13 @@ class HuyaSite implements LiveSite {
 
     final convertUid = rotl64(presenterUid);
     final calcUid = isWap ? presenterUid : convertUid;
-    final fm = Uri.decodeComponent(mapAnti['fm']!.first);
+    final fmRaw = mapAnti['fm']?.isNotEmpty == true ? mapAnti['fm']!.first : '';
+    final wsTime = mapAnti['wsTime']?.isNotEmpty == true
+        ? mapAnti['wsTime']!.first
+        : '';
+    final fs = mapAnti['fs']?.isNotEmpty == true ? mapAnti['fs']!.first : '';
+    final fm = Uri.decodeComponent(fmRaw);
     final secretPrefix = utf8.decode(base64.decode(fm)).split('_').first;
-    var wsTime = mapAnti['wsTime']!.first;
     final secretStr =
         '${secretPrefix}_${calcUid}_${stream}_${secretHash}_$wsTime';
 
@@ -354,8 +357,8 @@ class HuyaSite implements LiveSite {
       'seqid': seqId,
       'ctype': ctype,
       'ver': '1',
-      'fs': mapAnti['fs']!.first,
-      'fm': Uri.encodeComponent(mapAnti['fm']!.first),
+      'fs': fs,
+      'fm': Uri.encodeComponent(fmRaw),
       't': platformId,
     };
     if (isWap) {
@@ -435,7 +438,9 @@ class HuyaSite implements LiveSite {
     var huyaLines = <HuyaLineModel>[];
     var huyaBiterates = <HuyaBitRateModel>[];
     //读取可用线路
-    var lines = tLiveInfo["tLiveStreamInfo"]["vStreamInfo"]["value"];
+    var lines =
+        tLiveInfo["tLiveStreamInfo"]?["vStreamInfo"]?["value"] as List? ??
+        const [];
     for (var item in lines) {
       if ((item["sFlvUrl"]?.toString() ?? "").isNotEmpty) {
         huyaLines.add(
@@ -453,7 +458,9 @@ class HuyaSite implements LiveSite {
     }
 
     //清晰度
-    var biterates = tLiveInfo["tLiveStreamInfo"]["vBitRateInfo"]["value"];
+    var biterates =
+        tLiveInfo["tLiveStreamInfo"]?["vBitRateInfo"]?["value"] as List? ??
+        const [];
     for (var item in biterates) {
       var name = item["sDisplayName"].toString();
       if (name.contains("HDR")) {
@@ -469,19 +476,22 @@ class HuyaSite implements LiveSite {
     final categoryParentId = _resolveHuyaParentCategoryId(tLiveInfo);
     final categoryParentName = _resolveHuyaParentCategoryName(tLiveInfo);
 
+    final liveLineUrlRaw = roomInfo["roomProfile"]?["liveLineUrl"]?.toString() ?? "";
+    final decodedLiveLineUrl = liveLineUrlRaw.isEmpty
+        ? ""
+        : "https:${utf8.decode(base64.decode(liveLineUrlRaw))}";
     return LiveRoomDetail(
-      cover: tLiveInfo["sScreenshot"].toString(),
-      online: tLiveInfo["lTotalCount"],
-      roomId: tLiveInfo["lProfileRoom"].toString(),
+      cover: tLiveInfo["sScreenshot"]?.toString() ?? "",
+      online: int.tryParse(tLiveInfo["lTotalCount"]?.toString() ?? "") ?? 0,
+      roomId: tLiveInfo["lProfileRoom"]?.toString() ?? roomId,
       title: title,
-      userName: tProfileInfo["sNick"].toString(),
-      userAvatar: tProfileInfo["sAvatar180"].toString(),
-      introduction: tLiveInfo["sIntroduction"].toString(),
-      notice: roomInfo["welcomeText"].toString(),
-      status: roomInfo["roomInfo"]["eLiveStatus"] == 2,
+      userName: tProfileInfo["sNick"]?.toString() ?? "",
+      userAvatar: tProfileInfo["sAvatar180"]?.toString() ?? "",
+      introduction: tLiveInfo["sIntroduction"]?.toString() ?? "",
+      notice: roomInfo["welcomeText"]?.toString() ?? "",
+      status: roomInfo["roomInfo"]?["eLiveStatus"] == 2,
       data: HuyaUrlDataModel(
-        url:
-            "https:${utf8.decode(base64.decode(roomInfo["roomProfile"]["liveLineUrl"].toString()))}",
+        url: decodedLiveLineUrl,
         lines: huyaLines,
         bitRates: huyaBiterates,
         uid: getUid(t: 13, e: 10),

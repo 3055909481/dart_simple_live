@@ -29,11 +29,11 @@ class BiliBiliDanmakuArgs {
   String toString() {
     return json.encode({
       "roomId": roomId,
-      "token": token,
+      "token": token.isEmpty ? "" : "<redacted>",
       "serverHost": serverHost,
       "buvid": buvid,
       "uid": uid,
-      "cookie": cookie,
+      "cookie": cookie.isEmpty ? "" : "<redacted>",
     });
   }
 }
@@ -55,6 +55,8 @@ class BiliBiliDanmaku implements LiveDanmaku {
   late BiliBiliDanmakuArgs danmakuArgs;
   @override
   Future start(dynamic args) async {
+    webScoketUtils?.close();
+    webScoketUtils = null;
     danmakuArgs = args as BiliBiliDanmakuArgs;
     if (danmakuArgs.token.isEmpty) {
       CoreLog.w("B站弹幕信息缺失，跳过弹幕连接：roomId=${danmakuArgs.roomId}");
@@ -110,19 +112,20 @@ class BiliBiliDanmaku implements LiveDanmaku {
   Future stop() async {
     onMessage = null;
     onClose = null;
+    onReady = null;
     webScoketUtils?.close();
+    webScoketUtils = null;
   }
 
   List<int> encodeData(String msg, int action) {
     var data = utf8.encode(msg);
     //头部长度固定16
     var length = data.length + 16;
-    var buffer = Uint8List(length);
 
     var writer = BinaryWriter([]);
 
     //数据包长度
-    writer.writeInt(buffer.length, 4);
+    writer.writeInt(length, 4);
     //数据包头部长度,固定16
     writer.writeInt(16, 2);
 

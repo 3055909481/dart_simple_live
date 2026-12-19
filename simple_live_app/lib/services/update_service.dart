@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:get/get.dart';
+import 'package:hive/hive.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:simple_live_app/app/log.dart';
@@ -67,8 +68,13 @@ class UpdateService extends GetxService {
             headers: {"Accept": "text/plain", "User-Agent": "Mozilla/5.0"},
           ),
         );
-        if (resp.statusCode == 200 && resp.data is Map) {
-          info = _parseVersionJson(resp.data as Map);
+        if (resp.statusCode == 200) {
+          final rawData = resp.data is String
+              ? jsonDecode(resp.data as String)
+              : resp.data;
+          if (rawData is Map) {
+            info = _parseVersionJson(rawData);
+          }
         }
       } catch (_) {}
       // 兜底：atom feed
@@ -260,6 +266,14 @@ class UpdateService extends GetxService {
       return false;
     }
 
+    // 非 zip 包（如 .msix）不能用 Expand-Archive 覆盖目录，直接交由系统浏览器/安装器打开
+    if (!asset.name.toLowerCase().endsWith(".zip")) {
+      return await launchUrlString(
+        asset.downloadUrl,
+        mode: LaunchMode.externalApplication,
+      );
+    }
+
     downloading.value = true;
     downloadProgress.value = 0;
     updateError.value = null;
@@ -299,7 +313,7 @@ class UpdateService extends GetxService {
         appDir: appDir,
         exeName: p.basename(Platform.resolvedExecutable),
       );
-      await File(scriptPath).writeAsString(script, encoding: utf8);
+      await File(scriptPath).writeAsString('\uFEFF$script', encoding: utf8);
 
       await Process.start(
         "powershell.exe",
@@ -312,6 +326,11 @@ class UpdateService extends GetxService {
         ],
         mode: ProcessStartMode.detached,
       );
+
+      // 刷盘 Hive 再退出，避免配置丢失
+      try {
+        await Hive.close();
+      } catch (_) {}
 
       // 退出当前应用，让脚本完成替换并重启（exit 不会返回）
       exit(0);
@@ -354,6 +373,7 @@ class UpdateService extends GetxService {
     await _dio.download(
       url,
       savePath,
+      options: Options(receiveTimeout: const Duration(minutes: 5)),
       onReceiveProgress: (received, total) {
         if (total > 0) {
           downloadProgress.value = received / total;
@@ -430,7 +450,7 @@ $appDir = 'APPDIR'
 $exeName = 'EXENAME'
 $exeFull = Join-Path $appDir $exeName
 
-# 等待当前应用进程退出（最多 30 秒）
+# Wait for current process to exit (up to 30s)
 for ($i = 0; $i -lt 60; $i++) {
   $proc = Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exeName)) -ErrorAction SilentlyContinue
   if (-not $proc) { break }
@@ -438,7 +458,7 @@ for ($i = 0; $i -lt 60; $i++) {
 }
 Start-Sleep -Seconds 1
 
-# 备份旧版本目录（保留配置），解压覆盖
+# Backup old directory and extract new zip
 $backup = "$appDir.backup"
 if (Test-Path $backup) { Remove-Item -Recurse -Force $backup }
 Copy-Item -Recurse -Force $appDir $backup
@@ -448,14 +468,14 @@ if (Test-Path $tempExtract) { Remove-Item -Recurse -Force $tempExtract }
 New-Item -ItemType Directory -Path $tempExtract -Force | Out-Null
 Expand-Archive -Path $zip -DestinationPath $tempExtract -Force
 
-# zip 内可能有一层目录，找到含 exe 的目录
+# Handle optional top-level folder inside zip
 $sourceDir = $tempExtract
 $exeInZip = Get-ChildItem -Path $tempExtract -Filter $exeName -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($exeInZip) { $sourceDir = $exeInZip.Directory.FullName }
 
 Copy-Item -Recurse -Force (Join-Path $sourceDir '*') $appDir
 
-# 重启应用
+# Restart application
 Start-Process -FilePath $exeFull -WorkingDirectory $appDir
 '''
         .replaceAll("ZIPPATH", zipPath.replaceAll("'", "''"))

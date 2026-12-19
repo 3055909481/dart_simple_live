@@ -93,6 +93,7 @@ mixin SiteTabsMixin on GetxController implements TickerProvider {
   @override
   void onClose() {
     _siteTabsSubscription?.cancel();
+    tabController.dispose();
     super.onClose();
   }
 }

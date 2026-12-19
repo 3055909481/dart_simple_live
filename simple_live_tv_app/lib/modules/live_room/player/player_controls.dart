@@ -526,6 +526,7 @@ void showPlayerSettings(LiveRoomController controller) {
   // 移除焦点
   controller.focusNode.unfocus();
 
+  var backFocusNode = AppFocusNode();
   var followFocusNode = AppFocusNode()..isFoucsed.value = true;
   var specialFollowFocusNode = AppFocusNode();
   var followTagFocusNode = AppFocusNode();
@@ -550,7 +551,7 @@ void showPlayerSettings(LiveRoomController controller) {
           children: [
             AppStyle.hGap48,
             HighlightButton(
-              focusNode: AppFocusNode(),
+              focusNode: backFocusNode,
               iconData: Icons.arrow_back,
               text: "返回",
               onTap: () {
@@ -905,8 +906,23 @@ void showPlayerSettings(LiveRoomController controller) {
         ),
       ],
     ),
-  ).then((value) {
-    // 还原焦点
+  ).whenComplete(() {
+    // 释放对话框创建的 FocusNode 并还原主界面焦点
+    backFocusNode.dispose();
+    followFocusNode.dispose();
+    specialFollowFocusNode.dispose();
+    followTagFocusNode.dispose();
+    qualityFoucsNode.dispose();
+    lineFoucsNode.dispose();
+    scaleFoucsNode.dispose();
+    clockFoucsNode.dispose();
+    volumeFoucsNode.dispose();
+    volumeBoostFoucsNode.dispose();
+    danmakuFoucsNode.dispose();
+    danmakuSizeFoucsNode.dispose();
+    danmakuSpeedFoucsNode.dispose();
+    danmakuAreaFoucsNode.dispose();
+    danmakuOpacityFoucsNode.dispose();
     controller.focusNode.requestFocus();
   });
 }
@@ -951,7 +967,7 @@ void showFollowUser(LiveRoomController controller) {
           children: [
             AppStyle.hGap48,
             HighlightButton(
-              focusNode: AppFocusNode(),
+              focusNode: backFocusNode,
               iconData: Icons.arrow_back,
               text: "返回",
               autofocus: currentIndex == 0 && livingItems.isEmpty,

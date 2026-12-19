@@ -34,6 +34,7 @@ class Log {
         ?.write("[${level.name.toUpperCase()}] $_currentTime：$content");
   }
 
+  static const int _maxDebugLogs = 500;
   static RxList<DebugLogModel> debugLogs = <DebugLogModel>[].obs;
 
   static void addDebugLog(String content, Color? color) {
@@ -45,6 +46,9 @@ class Log {
     }
     try {
       debugLogs.insert(0, DebugLogModel(DateTime.now(), content, color: color));
+      if (debugLogs.length > _maxDebugLogs) {
+        debugLogs.removeRange(_maxDebugLogs, debugLogs.length);
+      }
     } catch (e) {
       if (kDebugMode) {
         print(e);
@@ -117,16 +121,43 @@ class LogFileWriter {
     fileName = "$dt.log";
     initFile();
   }
+  static const int _maxLogFiles = 10;
   IOSink? fileWriter;
+  bool _closed = false;
   void initFile() async {
     var supportDir = await getApplicationSupportDirectory();
+    if (_closed) {
+      return;
+    }
     var logDir = Directory("${supportDir.path}/log");
     if (!await logDir.exists()) {
       await logDir.create();
     }
+    await _pruneOldLogs(logDir);
+    if (_closed) {
+      return;
+    }
     var logFile = File("${logDir.path}/$fileName");
     fileWriter = logFile.openWrite(mode: FileMode.append, encoding: utf8);
     writeSystemInfo();
+  }
+
+  Future<void> _pruneOldLogs(Directory logDir) async {
+    try {
+      final files = logDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith(".log"))
+          .toList()
+        ..sort((a, b) => b.path.compareTo(a.path));
+      if (files.length > _maxLogFiles) {
+        for (final file in files.skip(_maxLogFiles)) {
+          try {
+            await file.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
   }
 
   void write(String content) {
@@ -141,6 +172,7 @@ class LogFileWriter {
   }
 
   Future close() async {
+    _closed = true;
     final writer = fileWriter;
     fileWriter = null;
     if (writer == null) {

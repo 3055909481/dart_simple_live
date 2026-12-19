@@ -156,7 +156,7 @@ class DouyuSite implements LiveSite {
       }
       final result = await HttpClient.instance.postJson(
         "https://www.douyu.com/wgapi/livenc/liveweb/follow/add",
-        data: "rid=$roomId&ctn=$csrf",
+        data: {"rid": roomId, "ctn": csrf},
         header: _requestHeaders,
         formUrlEncoded: true,
       );
@@ -232,7 +232,7 @@ class DouyuSite implements LiveSite {
       }
       var roomItem = LiveRoomItem(
         cover: item['rs16'].toString(),
-        online: item['ol'],
+        online: int.tryParse(item['ol']?.toString() ?? '') ?? 0,
         roomId: item['rid'].toString(),
         title: item['rn'].toString(),
         userName: item['nn'].toString(),
@@ -308,17 +308,26 @@ class DouyuSite implements LiveSite {
     var data = quality.data as DouyuPlayData;
 
     List<String> urls = [];
+    Object? lastError;
     for (var item in data.cdns) {
-      var url = await getPlayUrl(detail.roomId, args, data.rate, item);
-      if (url.isNotEmpty) {
-        // ws 线路的地址默认 expire=300（5 分钟）——匿名/海外场景下单条地址
-        // 可用时间极短，是"几分钟就断"的常见诱因之一；追加 expire=0 延长。
-        // 方案来源：SlotSun/dart_simple_live v1.8.13（issue #177 海外免登录断流）
-        if (url.contains('expire=300') && url.contains('fcdn=ws')) {
-          url = '$url&expire=0';
+      try {
+        var url = await getPlayUrl(detail.roomId, args, data.rate, item);
+        if (url.isNotEmpty) {
+          // ws 线路的地址默认 expire=300（5 分钟）——匿名/海外场景下单条地址
+          // 可用时间极短，是"几分钟就断"的常见诱因之一；追加 expire=0 延长。
+          // 方案来源：SlotSun/dart_simple_live v1.8.13（issue #177 海外免登录断流）
+          if (url.contains('expire=300') && url.contains('fcdn=ws')) {
+            url = '$url&expire=0';
+          }
+          urls.add(url);
         }
-        urls.add(url);
+      } catch (e) {
+        lastError = e;
+        CoreLog.w("[DouyuSite] CDN $item 获取播放地址失败：$e");
       }
+    }
+    if (urls.isEmpty && lastError != null) {
+      throw lastError;
     }
     return LivePlayUrl(urls: urls);
   }
@@ -392,7 +401,7 @@ class DouyuSite implements LiveSite {
       }
       var roomItem = LiveRoomItem(
         cover: item['rs16'].toString(),
-        online: item['ol'],
+        online: int.tryParse(item['ol']?.toString() ?? '') ?? 0,
         roomId: item['rid'].toString(),
         title: item['rn'].toString(),
         userName: item['nn'].toString(),
@@ -484,7 +493,7 @@ class DouyuSite implements LiveSite {
 
     return LiveRoomDetail(
       cover: roomInfo["room_pic"].toString(),
-      online: int.tryParse(roomInfo["room_biz_all"]["hot"].toString()) ?? 0,
+      online: int.tryParse(roomInfo["room_biz_all"]?["hot"]?.toString() ?? "") ?? 0,
       roomId: roomInfo["room_id"].toString(),
       title: roomInfo["room_name"].toString(),
       userName: roomInfo["owner_name"].toString(),
@@ -547,11 +556,11 @@ class DouyuSite implements LiveSite {
         'user-agent': PlatformIdentity.douyuRoomUserAgent,
       },
     );
-    Map roomInfo;
+    final dynamic roomInfo;
     if (result is String) {
       roomInfo = json.decode(result)["room"];
     } else {
-      roomInfo = result["room"];
+      roomInfo = result is Map ? result["room"] : null;
     }
     if (roomInfo is! Map || roomInfo["room_id"] == null) {
       // 关键字段缺失：斗鱼调整接口结构或房间异常时给语义化错误而非裸异常

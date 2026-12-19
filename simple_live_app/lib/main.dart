@@ -25,6 +25,7 @@ import 'package:simple_live_app/models/db/history.dart';
 import 'package:simple_live_app/models/db/iptv_favorite.dart';
 import 'package:simple_live_app/models/db/iptv_tag.dart';
 import 'package:simple_live_app/models/db/iptv_playlist.dart';
+import 'package:simple_live_app/modules/iptv/player/iptv_player_controller.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/other/debug_log_page.dart';
 import 'package:simple_live_app/routes/app_pages.dart';
@@ -456,6 +457,12 @@ class _DesktopWindowLifecycle with WindowListener {
           await Get.find<LiveRoomController>()
               .closePlayerResources(exitingApp: true);
         }
+        if (Get.isRegistered<IptvPlayerController>()) {
+          Get.delete<IptvPlayerController>(force: true);
+        }
+        if (Get.isRegistered<HoverPreviewService>()) {
+          HoverPreviewService.instance.onClose();
+        }
       },
       timeout: const Duration(milliseconds: 4000),
     );
@@ -583,7 +590,7 @@ void initCoreLog() {
   };
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   static const MethodChannel _desktopShortcutChannel =
       MethodChannel("simple_live/desktop_shortcuts");
   static bool _desktopShortcutHandlerBound = false;
@@ -592,135 +599,7 @@ class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    if (!_desktopShortcutHandlerBound) {
-      _desktopShortcutChannel.setMethodCallHandler(
-        _handleDesktopShortcutMethod,
-      );
-      FocusManager.instance.addListener(_syncDesktopShortcutCaptureState);
-      _desktopShortcutHandlerBound = true;
-    }
-    unawaited(_syncDesktopShortcutCaptureState());
-    bool isDynamicColor = AppSettingsController.instance.isDynamic.value;
-    Color styleColor = Color(AppSettingsController.instance.styleColor.value);
-    return DynamicColorBuilder(
-        builder: ((ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
-      ColorScheme? lightColorScheme;
-      ColorScheme? darkColorScheme;
-      if (lightDynamic != null && darkDynamic != null && isDynamicColor) {
-        lightColorScheme = lightDynamic;
-        darkColorScheme = darkDynamic;
-      } else {
-        lightColorScheme = ColorScheme.fromSeed(
-          seedColor: styleColor,
-          brightness: Brightness.light,
-        );
-        darkColorScheme = ColorScheme.fromSeed(
-            seedColor: styleColor, brightness: Brightness.dark);
-      }
-      return GetMaterialApp(
-        title: "Simple Live",
-        theme: AppStyle.lightTheme.copyWith(colorScheme: lightColorScheme),
-        darkTheme: AppStyle.darkTheme.copyWith(colorScheme: darkColorScheme),
-        themeMode:
-            ThemeMode.values[Get.find<AppSettingsController>().themeMode.value],
-        initialRoute: RoutePath.kIndex,
-        getPages: AppPages.routes,
-        routingCallback: (_) {
-          unawaited(_syncDesktopShortcutCaptureState());
-        },
-        //国际化
-        locale: const Locale("zh", "CN"),
-        localizationsDelegates: const [
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        supportedLocales: const [Locale("zh", "CN")],
-        logWriterCallback: (text, {bool? isError}) {
-          Log.addDebugLog(text, (isError ?? false) ? Colors.red : Colors.grey);
-          Log.writeLog(text, (isError ?? false) ? Level.error : Level.info);
-        },
-        // 升级后Android页面过渡动画似乎有BUG
-        defaultTransition: Platform.isAndroid ? Transition.cupertino : null,
-        //debugShowCheckedModeBanner: false,
-        navigatorObservers: [FlutterSmartDialog.observer],
-        builder: FlutterSmartDialog.init(
-          loadingBuilder: ((msg) => const AppLoaddingWidget()),
-          //字体大小不跟随系统变化
-          builder: (context, child) {
-            final mediaQueryData = MediaQuery.of(context);
-            // 高挖孔屏的正常安全区可能超过 50dp，始终保留系统原始值。
-            final fixedMediaQueryData = mediaQueryData.copyWith(
-              textScaler: const TextScaler.linear(1.0),
-            );
-
-            return MediaQuery(
-              data: fixedMediaQueryData,
-              child: Stack(
-                children: [
-                  //侧键返回
-                  RawGestureDetector(
-                    excludeFromSemantics: true,
-                    gestures: <Type, GestureRecognizerFactory>{
-                      FourthButtonTapGestureRecognizer:
-                          GestureRecognizerFactoryWithHandlers<
-                              FourthButtonTapGestureRecognizer>(
-                        () => FourthButtonTapGestureRecognizer(),
-                        (FourthButtonTapGestureRecognizer instance) {
-                          instance.onTapDown = (TapDownDetails details) async {
-                            //如果处于全屏状态，退出全屏
-                            if (!Platform.isAndroid && !Platform.isIOS) {
-                              if (await windowManager.isFullScreen()) {
-                                await windowManager.setFullScreen(false);
-                                return;
-                              }
-                            }
-                            Get.back();
-                          };
-                        },
-                      ),
-                    },
-                    child: KeyboardListener(
-                      focusNode: FocusNode(),
-                      autofocus: true,
-                      onKeyEvent: (KeyEvent event) async {
-                        if (event is KeyDownEvent) {
-                          await _handleGlobalShortcut(event);
-                        }
-                      },
-                      child: child!,
-                    ),
-                  ),
-
-                  //查看DEBUG日志按钮
-                  //只在Debug、Profile模式显示
-                  Visibility(
-                    visible: !kReleaseMode,
-                    child: Positioned(
-                      right: 12,
-                      bottom: 100 + context.mediaQueryViewPadding.bottom,
-                      child: Opacity(
-                        opacity: 0.4,
-                        child: ElevatedButton(
-                          child: const Text("DEBUG LOG"),
-                          onPressed: () {
-                            Get.bottomSheet(
-                              const DebugLogPage(),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      );
-    }));
-  }
+  State<MyApp> createState() => _MyAppState();
 
   static bool get _isDesktopPlatform =>
       Platform.isWindows || Platform.isMacOS || Platform.isLinux;
@@ -978,5 +857,146 @@ class MyApp extends StatelessWidget {
     if (matchesDesktopShortcut(settings.liveRoomShortcutToggleChat.value)) {
       liveRoomController.toggleDesktopSidePanel();
     }
+  }
+}
+
+class _MyAppState extends State<MyApp> {
+  final FocusNode _globalFocusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _globalFocusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!MyApp._desktopShortcutHandlerBound) {
+      MyApp._desktopShortcutChannel.setMethodCallHandler(
+        MyApp._handleDesktopShortcutMethod,
+      );
+      FocusManager.instance.addListener(MyApp._syncDesktopShortcutCaptureState);
+      MyApp._desktopShortcutHandlerBound = true;
+    }
+    unawaited(MyApp._syncDesktopShortcutCaptureState());
+    bool isDynamicColor = AppSettingsController.instance.isDynamic.value;
+    Color styleColor = Color(AppSettingsController.instance.styleColor.value);
+    return DynamicColorBuilder(
+        builder: ((ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
+      ColorScheme? lightColorScheme;
+      ColorScheme? darkColorScheme;
+      if (lightDynamic != null && darkDynamic != null && isDynamicColor) {
+        lightColorScheme = lightDynamic;
+        darkColorScheme = darkDynamic;
+      } else {
+        lightColorScheme = ColorScheme.fromSeed(
+          seedColor: styleColor,
+          brightness: Brightness.light,
+        );
+        darkColorScheme = ColorScheme.fromSeed(
+            seedColor: styleColor, brightness: Brightness.dark);
+      }
+      return GetMaterialApp(
+        title: "Simple Live",
+        theme: AppStyle.lightTheme.copyWith(colorScheme: lightColorScheme),
+        darkTheme: AppStyle.darkTheme.copyWith(colorScheme: darkColorScheme),
+        themeMode:
+            ThemeMode.values[Get.find<AppSettingsController>().themeMode.value],
+        initialRoute: RoutePath.kIndex,
+        getPages: AppPages.routes,
+        routingCallback: (_) {
+          unawaited(MyApp._syncDesktopShortcutCaptureState());
+        },
+        //国际化
+        locale: const Locale("zh", "CN"),
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: const [Locale("zh", "CN")],
+        logWriterCallback: (text, {bool? isError}) {
+          Log.addDebugLog(text, (isError ?? false) ? Colors.red : Colors.grey);
+          Log.writeLog(text, (isError ?? false) ? Level.error : Level.info);
+        },
+        // 升级后Android页面过渡动画似乎有BUG
+        defaultTransition: Platform.isAndroid ? Transition.cupertino : null,
+        //debugShowCheckedModeBanner: false,
+        navigatorObservers: [FlutterSmartDialog.observer],
+        builder: FlutterSmartDialog.init(
+          loadingBuilder: ((msg) => const AppLoaddingWidget()),
+          //字体大小不跟随系统变化
+          builder: (context, child) {
+            final mediaQueryData = MediaQuery.of(context);
+            // 高挖孔屏的正常安全区可能超过 50dp，始终保留系统原始值。
+            final fixedMediaQueryData = mediaQueryData.copyWith(
+              textScaler: const TextScaler.linear(1.0),
+            );
+
+            return MediaQuery(
+              data: fixedMediaQueryData,
+              child: Stack(
+                children: [
+                  //侧键返回
+                  RawGestureDetector(
+                    excludeFromSemantics: true,
+                    gestures: <Type, GestureRecognizerFactory>{
+                      FourthButtonTapGestureRecognizer:
+                          GestureRecognizerFactoryWithHandlers<
+                              FourthButtonTapGestureRecognizer>(
+                        () => FourthButtonTapGestureRecognizer(),
+                        (FourthButtonTapGestureRecognizer instance) {
+                          instance.onTapDown = (TapDownDetails details) async {
+                            //如果处于全屏状态，退出全屏
+                            if (!Platform.isAndroid && !Platform.isIOS) {
+                              if (await windowManager.isFullScreen()) {
+                                await windowManager.setFullScreen(false);
+                                return;
+                              }
+                            }
+                            Get.back();
+                          };
+                        },
+                      ),
+                    },
+                    child: KeyboardListener(
+                      focusNode: _globalFocusNode,
+                      autofocus: true,
+                      onKeyEvent: (KeyEvent event) async {
+                        if (event is KeyDownEvent) {
+                          await MyApp._handleGlobalShortcut(event);
+                        }
+                      },
+                      child: child!,
+                    ),
+                  ),
+
+                  //查看DEBUG日志按钮
+                  //只在Debug、Profile模式显示
+                  Visibility(
+                    visible: !kReleaseMode,
+                    child: Positioned(
+                      right: 12,
+                      bottom: 100 + context.mediaQueryViewPadding.bottom,
+                      child: Opacity(
+                        opacity: 0.4,
+                        child: ElevatedButton(
+                          child: const Text("DEBUG LOG"),
+                          onPressed: () {
+                            Get.bottomSheet(
+                              const DebugLogPage(),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }));
   }
 }

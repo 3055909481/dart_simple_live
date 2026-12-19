@@ -34,9 +34,11 @@ jobs:
           cache: true
 
       - name: Print build strategy
+        env:
+          BUILD_NOTE: ${{ inputs.build_note }}
         run: |
           echo "GitHub Actions quota strategy: macOS/iOS only. Android, Windows, Linux and Android TV are built locally."
-          echo "Build note: ${{ inputs.build_note }}"
+          echo "Build note: $BUILD_NOTE"
 
       - name: Enable Flutter Desktop
         run: flutter config --enable-macos-desktop
@@ -55,8 +57,10 @@ jobs:
       - name: Resolve ref info
         id: ref_info
         shell: bash
+        env:
+          INPUT_REF: ${{ inputs.ref }}
         run: |
-          ref_name="${{ inputs.ref }}"
+          ref_name="$INPUT_REF"
           if [[ "$ref_name" == refs/tags/* ]]; then
             ref_name="${ref_name#refs/tags/}"
           fi
@@ -85,7 +89,7 @@ jobs:
 
       - name: Upload Release
         if: ${{ steps.build_macos.outcome == 'success' && inputs.upload_release && steps.ref_info.outputs.is_tag == 'true' }}
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ref_info.outputs.ref_name }}
           name: ${{ steps.ref_info.outputs.ref_name }}

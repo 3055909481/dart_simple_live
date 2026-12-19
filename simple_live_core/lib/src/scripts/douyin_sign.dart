@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 import 'package:dart_quickjs/dart_quickjs.dart';
 import 'package:simple_live_core/simple_live_core.dart';
@@ -10648,6 +10649,61 @@ function getMSSDKSignature(msStub, userAgent) {
 ''';
 
   static const String defaultUserAgent = DouyinSite.kDefaultUserAgent;
+  static JsRuntime? _abogusRuntime;
+  static JsRuntime? _msSdkRuntime;
+
+  static JsRuntime _getAbogusRuntime() {
+    final existing = _abogusRuntime;
+    if (existing != null) {
+      return existing;
+    }
+    final runtime = JsRuntime(
+      memoryLimit: 4 * 1024 * 1024,
+      maxStackSize: 64 * 1024,
+    );
+    try {
+      runtime.eval(kABogus);
+    } catch (_) {
+      runtime.dispose();
+      rethrow;
+    }
+    _abogusRuntime = runtime;
+    return runtime;
+  }
+
+  static void _resetAbogusRuntime() {
+    try {
+      _abogusRuntime?.dispose();
+    } catch (_) {}
+    _abogusRuntime = null;
+  }
+
+  static JsRuntime _getMsSdkRuntime() {
+    final existing = _msSdkRuntime;
+    if (existing != null) {
+      return existing;
+    }
+    final runtime = JsRuntime(
+      memoryLimit: 4 * 1024 * 1024,
+      maxStackSize: 128 * 1024,
+    );
+    try {
+      runtime.eval(kWebMsSDK);
+    } catch (_) {
+      runtime.dispose();
+      rethrow;
+    }
+    _msSdkRuntime = runtime;
+    return runtime;
+  }
+
+  static void _resetMsSdkRuntime() {
+    try {
+      _msSdkRuntime?.dispose();
+    } catch (_) {}
+    _msSdkRuntime = null;
+  }
+
   static String getAbogusUrl(String url, String userAgent) {
     return getAbogusUrlWithMsToken(url, userAgent);
   }
@@ -10658,10 +10714,6 @@ function getMSSDKSignature(msStub, userAgent) {
     String? msToken,
   }) {
     try {
-      JsRuntime flutterJs = JsRuntime(
-        memoryLimit: 4 * 1024 * 1024,
-        maxStackSize: 64 * 1024,
-      );
       final uri = Uri.parse(url);
       final queryParameters = Map<String, String>.from(uri.queryParameters);
       final effectiveMsToken = msToken?.trim().isNotEmpty == true
@@ -10675,17 +10727,17 @@ function getMSSDKSignature(msStub, userAgent) {
       final query = unsignedUrl.split('?').length > 1
           ? unsignedUrl.split('?').sublist(1).join('?')
           : '';
-      var jsCode = kABogus;
-      flutterJs.eval(jsCode);
+      final flutterJs = _getAbogusRuntime();
       // 执行getABogus函数
-      var aBogus = flutterJs.eval("getABogus('$query', '$userAgent')");
-      flutterJs.dispose();
+      final aBogus = flutterJs.eval(
+        "getABogus(${jsonEncode(query)}, ${jsonEncode(userAgent)})",
+      );
       final signedUri = Uri.parse(unsignedUrl).replace(
         queryParameters: {...queryParameters, "a_bogus": aBogus.toString()},
       );
-      var newUrl = signedUri.toString();
-      return newUrl;
+      return signedUri.toString();
     } catch (e, stackTrace) {
+      _resetAbogusRuntime();
       // Linux 平台可能缺少 libquickjs.so，返回未签名的 URL
       CoreLog.e("QuickJS 初始化失败，可能缺少动态库: $e", stackTrace);
       final uri = Uri.parse(url);
@@ -10709,25 +10761,21 @@ function getMSSDKSignature(msStub, userAgent) {
 
   static String getSignatureForParams(Map<String, dynamic> params) {
     try {
-      JsRuntime flutterJs = JsRuntime(
-        memoryLimit: 4 * 1024 * 1024,
-        maxStackSize: 128 * 1024,
-      );
-
-      flutterJs.eval(kWebMsSDK);
-      var msStub = getMsStubFromParams(params);
-      var signature = flutterJs.eval(
-        "getMSSDKSignature('$msStub','$defaultUserAgent')",
-      );
-      // 如果signature中包含-或=，重新生成
-      while (signature.contains('-') || signature.contains('=')) {
-        signature = flutterJs.eval(
-          "getMSSDKSignature('$msStub','$defaultUserAgent')",
-        );
+      final flutterJs = _getMsSdkRuntime();
+      final msStub = getMsStubFromParams(params);
+      final expr =
+          "getMSSDKSignature(${jsonEncode(msStub)},${jsonEncode(defaultUserAgent)})";
+      var signature = flutterJs.eval(expr).toString();
+      // 如果signature中包含-或=，重新生成（最多重试 10 次）
+      var attempts = 0;
+      while ((signature.contains('-') || signature.contains('=')) &&
+          attempts < 10) {
+        signature = flutterJs.eval(expr).toString();
+        attempts++;
       }
-      flutterJs.dispose();
       return signature;
     } catch (e, stackTrace) {
+      _resetMsSdkRuntime();
       // Linux 平台可能缺少 libquickjs.so
       CoreLog.e("QuickJS 初始化失败，无法生成签名: $e", stackTrace);
       CoreLog.w("Linux 用户请确保已安装 libquickjs.so 动态库");

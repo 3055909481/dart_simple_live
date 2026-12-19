@@ -36,13 +36,6 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: "zulu"
-          java-version: "17"
-          cache: "gradle"
-
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -50,9 +43,11 @@ jobs:
           cache: true
 
       - name: Print build strategy
+        env:
+          BUILD_NOTE: ${{ inputs.build_note }}
         run: |
           echo "GitHub Actions quota strategy: macOS/iOS only. Android, Windows, Linux and Android TV are built locally."
-          echo "Build note: ${{ inputs.build_note }}"
+          echo "Build note: $BUILD_NOTE"
 
       - name: Restore Packages
         run: |
@@ -62,8 +57,10 @@ jobs:
       - name: Resolve ref info
         id: ref_info
         shell: bash
+        env:
+          INPUT_REF: ${{ inputs.ref }}
         run: |
-          ref_name="${{ inputs.ref }}"
+          ref_name="$INPUT_REF"
           if [[ "$ref_name" == refs/tags/* ]]; then
             ref_name="${ref_name#refs/tags/}"
           fi
@@ -77,9 +74,15 @@ jobs:
       - name: Resolve build name
         id: build_name
         shell: bash
+        env:
+          VERSION_SUFFIX: ${{ inputs.version_suffix }}
         run: |
           cd simple_live_app
-          suffix="${{ inputs.version_suffix }}"
+          suffix="$VERSION_SUFFIX"
+          if [[ ! "$suffix" =~ ^[A-Za-z0-9._-]*$ ]]; then
+            echo "Invalid version_suffix: $suffix" >&2
+            exit 1
+          fi
           # 后缀注入 Dart 常量（lib/app/build_tag.dart），日志导出的
           # App Version 直接携带。不使用 --build-name：Xcode 会清洗
           # 版本串中的 + 和 -，导致后缀变形（实测 1.13.3+11303-S1 变成
@@ -111,7 +114,7 @@ jobs:
 
       - name: Upload Release
         if: ${{ inputs.upload_release && steps.ref_info.outputs.is_tag == 'true' }}
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ref_info.outputs.ref_name }}
           name: ${{ steps.ref_info.outputs.ref_name }}

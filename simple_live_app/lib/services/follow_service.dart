@@ -143,7 +143,9 @@ class FollowService extends GetxService {
     DBService.instance.updateFollowTag(tag);
     // 查找并修改
     var index = followTagList.indexWhere((oTag) => oTag.id == tag.id);
-    followTagList[index] = tag;
+    if (index >= 0) {
+      followTagList[index] = tag;
+    }
   }
 
   // 根据标签筛选数据

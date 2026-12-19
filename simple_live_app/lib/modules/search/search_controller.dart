@@ -133,6 +133,12 @@ class AppSearchController extends GetxController
   @override
   void onClose() {
     streamSubscription?.cancel();
+    searchController.dispose();
+    for (final site in Sites.visibleSites) {
+      if (Get.isRegistered<SearchListController>(tag: site.id)) {
+        Get.delete<SearchListController>(tag: site.id, force: true);
+      }
+    }
     super.onClose();
   }
 }

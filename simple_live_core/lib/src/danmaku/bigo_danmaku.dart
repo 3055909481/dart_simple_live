@@ -69,6 +69,7 @@ class BigoDanmaku implements LiveDanmaku {
   bool _answered = false;
   bool _loggedIn = false;
   bool _entered = false;
+  bool _stopped = false;
   Timer? _loginTimer;
   final Random _random = Random.secure();
 
@@ -78,6 +79,11 @@ class BigoDanmaku implements LiveDanmaku {
       onClose?.call('Bigo 弹幕参数缺失');
       return;
     }
+    _stopped = false;
+    _ws?.close();
+    _ws = null;
+    _loginTimer?.cancel();
+    _loginTimer = null;
     _args = args;
     _answered = false;
     _loggedIn = false;
@@ -87,9 +93,12 @@ class BigoDanmaku implements LiveDanmaku {
     try {
       await _ensureVisitor();
     } catch (e) {
-      onClose?.call('Bigo 游客账号获取失败：$e');
+      if (!_stopped) {
+        onClose?.call('Bigo 游客账号获取失败：$e');
+      }
       return;
     }
+    if (_stopped) return;
 
     _ws = WebScoketUtils(
       url: _endpoint,
@@ -97,12 +106,22 @@ class BigoDanmaku implements LiveDanmaku {
       headers: _headers,
       onMessage: _handleFrame,
       onReady: () {
+        _answered = false;
+        _loggedIn = false;
+        _entered = false;
+        _loginTimer?.cancel();
+        _loginTimer = null;
         onReady?.call();
       },
       onHeartBeat: () {
         heartbeat();
       },
       onReconnect: () {
+        _answered = false;
+        _loggedIn = false;
+        _entered = false;
+        _loginTimer?.cancel();
+        _loginTimer = null;
         onClose?.call('与 Bigo 弹幕服务器断开，正在重连');
       },
       onClose: (e) {
@@ -347,6 +366,7 @@ class BigoDanmaku implements LiveDanmaku {
 
   @override
   Future stop() async {
+    _stopped = true;
     _loginTimer?.cancel();
     _loginTimer = null;
     onMessage = null;

@@ -738,6 +738,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
   /// 释放一些系统状态
   Future resetSystem() async {
     _systemLifecycleGeneration += 1;
+    disposeSystemVolumeListener();
     final hadAndroidExternalLandscape =
         Platform.isAndroid && _androidLandscapePendingAfterExternalWindow;
     _androidLandscapePendingAfterExternalWindow = false;
@@ -2734,6 +2735,12 @@ class PlayerController extends BaseController
 
   void disposeStream() {
     _cancelStablePlaybackTimer();
+    hideControlsTimer?.cancel();
+    hideControlsTimer = null;
+    hideMouseCursorTimer?.cancel();
+    hideMouseCursorTimer = null;
+    hideSeekTipTimer?.cancel();
+    hideSeekTipTimer = null;
     _errorSubscription?.cancel();
     _completedSubscription?.cancel();
     _widthSubscription?.cancel();
@@ -3475,6 +3482,12 @@ class PlayerController extends BaseController
         }),
         PlayerCleanupStep('small-window', () async {
           if (smallWindowState.value) await exitSmallWindow();
+        }),
+        PlayerCleanupStep('desktop-fullscreen', () async {
+          if (fullScreenState.value &&
+              (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+            await exitFull();
+          }
         }),
         PlayerCleanupStep('streams', disposeStream),
         PlayerCleanupStep('danmaku-controller', disposeDanmakuController),

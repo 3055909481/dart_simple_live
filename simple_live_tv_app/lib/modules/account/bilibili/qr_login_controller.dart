@@ -56,6 +56,7 @@ class BiliBiliQRLoginController extends GetxController {
   }
 
   void startPoll() {
+    timer?.cancel();
     timer = Timer.periodic(
       const Duration(seconds: 3),
       (timer) {
@@ -78,6 +79,8 @@ class BiliBiliQRLoginController extends GetxController {
       var data = response.data["data"];
       var code = data["code"];
       if (code == 0) {
+        timer?.cancel();
+        timer = null;
         var cookies = <String>[];
         response.headers["set-cookie"]?.forEach((element) {
           var cookie = element.split(";")[0];
@@ -85,10 +88,11 @@ class BiliBiliQRLoginController extends GetxController {
         });
         if (cookies.isNotEmpty) {
           var cookieStr = cookies.join(";");
-          Log.i(cookieStr);
           BiliBiliAccountService.instance.setCookie(cookieStr);
           await BiliBiliAccountService.instance.loadUserInfo();
-          Get.back();
+          if (!isClosed) {
+            Get.back();
+          }
         }
       } else if (code == 86038) {
         qrStatus.value = QRStatus.expired;

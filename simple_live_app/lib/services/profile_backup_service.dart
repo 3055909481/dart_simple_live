@@ -45,6 +45,15 @@ class ProfileBackupService extends GetxService {
     LocalStorageService.kMobileBottomExtraInset,
     // 自定义分区由 customCategories 字段单独导出，支持按开关与合并策略同步
     LocalStorageService.kCustomCategories,
+    // 账号凭据由 accounts 字段单独导出/导入，受账号同步开关控制
+    LocalStorageService.kBilibiliCookie,
+    LocalStorageService.kBigoCookie,
+    LocalStorageService.kStripchatCookie,
+    LocalStorageService.kDouyinCookie,
+    LocalStorageService.kDouyuCookie,
+    LocalStorageService.kSoopliveCookie,
+    LocalStorageService.kKuaishouCookie,
+    LocalStorageService.kKuaishouCookieExpiresAt,
   };
 
   /// 只随本机、绝不随任何备份/同步通道迁移的键。
@@ -333,7 +342,12 @@ class ProfileBackupService extends GetxService {
         onProgress,
       );
     }
-    await _importAccounts(payload["accounts"]);
+    if (options.accounts) {
+      await _importAccounts(
+        payload["accounts"],
+        allowedSites: options.accountSites,
+      );
+    }
     if (options.shieldPresets) {
       onProgress?.call(const SyncProgress(stage: "导入屏蔽预设"));
       await _importShieldPresets(
@@ -621,7 +635,10 @@ class ProfileBackupService extends GetxService {
     AppSettingsControllerSafe.reloadShields();
   }
 
-  Future<void> _importAccounts(dynamic rawAccounts) async {
+  Future<void> _importAccounts(
+    dynamic rawAccounts, {
+    Set<String>? allowedSites,
+  }) async {
     if (rawAccounts is! Map) {
       return;
     }
@@ -634,6 +651,9 @@ class ProfileBackupService extends GetxService {
         continue;
       }
       final siteId = item["siteId"]?.toString() ?? "";
+      if (allowedSites != null && !allowedSites.contains(siteId)) {
+        continue;
+      }
       final cookie = item["cookie"]?.toString() ?? "";
       switch (siteId) {
         case Constant.kBiliBili:
@@ -839,6 +859,8 @@ class ProfileImportOptions {
   final bool follows;
   final bool histories;
   final bool customCategories;
+  final bool accounts;
+  final Set<String>? accountSites;
 
   const ProfileImportOptions({
     this.settings = true,
@@ -847,6 +869,8 @@ class ProfileImportOptions {
     this.follows = true,
     this.histories = true,
     this.customCategories = true,
+    this.accounts = true,
+    this.accountSites,
   });
 }
 

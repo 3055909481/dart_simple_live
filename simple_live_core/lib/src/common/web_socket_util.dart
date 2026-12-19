@@ -79,7 +79,7 @@ class WebScoketUtils {
   StreamSubscription<dynamic>? streamSubscription;
 
   bool _manualClosed = true;
-  bool _connecting = false;
+  int _connectGen = 0;
 
   List<String> get _connectUrls {
     final urls = <String>[url];
@@ -93,22 +93,25 @@ class WebScoketUtils {
   /// Exposes the de-duplicated candidate order for diagnostics and tests.
   List<String> get connectUrls => List.unmodifiable(_connectUrls);
 
-  void connect({bool retry = false}) async {
-    if (_connecting) {
-      return;
-    }
+  void connect({bool retry = false, bool isReconnect = false}) async {
+    final gen = ++_connectGen;
     _manualClosed = false;
     reconnectTimer?.cancel();
     reconnectTimer = null;
-    _connecting = true;
     streamSubscription?.cancel();
     streamSubscription = null;
     heartBeatTimer?.cancel();
     heartBeatTimer = null;
-    try {
-      await webSocket?.sink.close();
-    } catch (_) {}
+    final previousSocket = webSocket;
     webSocket = null;
+    if (previousSocket != null) {
+      try {
+        await previousSocket.sink.close();
+      } catch (_) {}
+    }
+    if (gen != _connectGen || _manualClosed) {
+      return;
+    }
     final urls = _connectUrls.toList();
     if (shuffleUrls) {
       urls.shuffle(Random());
@@ -119,40 +122,49 @@ class WebScoketUtils {
         : candidates.take(maxConnectAttempts!).toList();
     Object? lastError;
     StackTrace? lastStackTrace;
-    try {
-      for (final wsurl in limitedUrls) {
-        if (_manualClosed) {
+    for (final wsurl in limitedUrls) {
+      if (gen != _connectGen || _manualClosed) {
+        return;
+      }
+      IOWebSocketChannel? candidate;
+      try {
+        candidate = IOWebSocketChannel.connect(
+          wsurl,
+          connectTimeout: connectTimeout,
+          headers: headers,
+        );
+        webSocket = candidate;
+
+        await candidate.ready;
+        if (gen != _connectGen || _manualClosed) {
+          try {
+            candidate.sink.close();
+          } catch (_) {}
+          if (identical(webSocket, candidate)) {
+            webSocket = null;
+          }
           return;
         }
+        ready();
+        return;
+      } catch (e, s) {
+        lastError = e;
+        lastStackTrace = s;
         try {
-          webSocket = IOWebSocketChannel.connect(
-            wsurl,
-            connectTimeout: connectTimeout,
-            headers: headers,
-          );
-
-          await webSocket?.ready;
-          if (_manualClosed) {
-            webSocket?.sink.close();
-            webSocket = null;
-            return;
-          }
-          ready();
-          return;
-        } catch (e, s) {
-          lastError = e;
-          lastStackTrace = s;
-          try {
-            await webSocket?.sink.close();
-          } catch (_) {}
+          await candidate?.sink.close();
+        } catch (_) {}
+        if (identical(webSocket, candidate)) {
           webSocket = null;
         }
       }
-      if (!_manualClosed) {
+    }
+    if (gen == _connectGen && !_manualClosed) {
+      if (isReconnect && reconnectTime < maxReconnectTime) {
+        onReconnect?.call();
+        reconnect();
+      } else {
         onError(lastError ?? "WebSocket connection failed", lastStackTrace);
       }
-    } finally {
-      _connecting = false;
     }
   }
 
@@ -187,12 +199,20 @@ class WebScoketUtils {
   }
 
   void onError(e, s) {
+    heartBeatTimer?.cancel();
+    heartBeatTimer = null;
+    streamSubscription?.cancel();
+    streamSubscription = null;
     status = SocketStatus.failed;
     onClose?.call(e.toString());
   }
 
   void onDone() {
-    if (status == SocketStatus.closed) {
+    heartBeatTimer?.cancel();
+    heartBeatTimer = null;
+    streamSubscription?.cancel();
+    streamSubscription = null;
+    if (_manualClosed || status != SocketStatus.connected) {
       return;
     }
     onReconnect?.call();
@@ -207,14 +227,17 @@ class WebScoketUtils {
 
   void close() {
     _manualClosed = true;
+    _connectGen++;
     status = SocketStatus.closed;
 
     streamSubscription?.cancel();
+    streamSubscription = null;
 
     reconnectTimer?.cancel();
     reconnectTimer = null;
 
     webSocket?.sink.close();
+    webSocket = null;
 
     heartBeatTimer?.cancel();
     heartBeatTimer = null;
@@ -229,7 +252,7 @@ class WebScoketUtils {
       reconnectTime++;
       reconnectTimer = Timer(reconnectDelay, () {
         reconnectTimer = null;
-        connect();
+        connect(isReconnect: true);
       });
     } else {
       onClose?.call("重连超过最大次数，与服务器断开连接");

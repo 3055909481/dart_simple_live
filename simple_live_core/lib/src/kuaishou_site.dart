@@ -191,10 +191,12 @@ class KuaishouSite extends LiveSite {
       LiveCategory(id: "8", name: "文化", children: []),
     ];
 
-    for (var category in categories) {
-      var subs = await _getAllSubCategories(category);
-      category.children.addAll(subs);
-    }
+    await Future.wait(
+      categories.map((category) async {
+        final subs = await _getAllSubCategories(category);
+        category.children.addAll(subs);
+      }),
+    );
     return categories;
   }
 
@@ -202,10 +204,11 @@ class KuaishouSite extends LiveSite {
     LiveCategory category, {
     int page = 1,
     int pageSize = 30,
+    int maxPages = 20,
   }) async {
     List<LiveSubCategory> allSubs = [];
     try {
-      while (true) {
+      for (var i = 0; i < maxPages; i++) {
         var subs = await _getSubCategories(category, page, pageSize);
         allSubs.addAll(subs);
         if (subs.length < pageSize) break;
@@ -779,8 +782,14 @@ class KuaishouSite extends LiveSite {
   // ==================== Cookie 管理 ====================
 
   Future<void> _getCookie(String url) async {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 10),
+        sendTimeout: const Duration(seconds: 10),
+      ),
+    );
     try {
-      final dio = Dio();
       final cookieJar = CookieJar();
       dio.interceptors.add(CookieManager(cookieJar));
       await dio.get(url, options: Options(headers: _headersWithCookie));
@@ -794,6 +803,8 @@ class KuaishouSite extends LiveSite {
     } catch (_) {
       cookieObj = _parseCookieHeader(customCookie);
       cookie = _formatCookieHeader(cookieObj);
+    } finally {
+      dio.close(force: true);
     }
   }
 

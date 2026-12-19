@@ -1696,12 +1696,15 @@ class LiveRoomController extends PlayerController
     _leavingAutoPipCancellation = cancelAutoPipOnLeave();
     CurrentRoomService.instance.clearRoom();
     scrollController.removeListener(scrollListener);
+    scrollController.dispose();
     liveRoomFollowScrollController.dispose();
     liveRoomFollowDialogScrollController.dispose();
     liveRoomHistoryScrollController.dispose();
     liveRoomRecommendationScrollController.dispose();
     _cancelAutoExitTimers();
     _autoExitSession.stop();
+    _playbackWatchdog?.cancel();
+    _playbackWatchdog = null;
     _superChatRefreshTimer?.cancel();
     _liveEventFlowTimer?.cancel();
     _onlineRefreshTimer?.cancel();
@@ -4240,18 +4243,30 @@ class LiveRoomController extends PlayerController
     _roomSwitching = true;
     try {
       while (true) {
+        if (_roomDisposed || isClosed) {
+          return;
+        }
         final currentSite = site;
         final currentRoomId = roomId;
         rxSite.value = currentSite;
         rxRoomId.value = currentRoomId;
         CurrentRoomService.instance.setRoom(currentSite, currentRoomId);
-        _roomDisposed = false;
         _loadGeneration += 1;
         tempMutedUsers.clear();
         danmakuViewportHeight.value = 0;
 
-        // 清理当前房间的会话状态
+        // 清理当前房间的定时器与会话状态
+        _playbackWatchdog?.cancel();
+        _playbackWatchdog = null;
+        _onlineRefreshTimer?.cancel();
+        _onlineRefreshTimer = null;
+        _liveDurationTimer?.cancel();
+        _liveDurationTimer = null;
+        _cancelChatFlushTimer();
         await liveDanmaku.stop();
+        if (_roomDisposed || isClosed) {
+          return;
+        }
         messages.clear();
         _clearDanmuDedupeState();
         _clearSuperChatState();
@@ -4267,13 +4282,23 @@ class LiveRoomController extends PlayerController
 
         // 停止当前播放
         await stopBackgroundPlaybackService();
+        if (_roomDisposed || isClosed) {
+          return;
+        }
         await _waitForPlayerReopen();
+        if (_roomDisposed || isClosed) {
+          return;
+        }
         if (hasCreatedPlayer) await player.stop();
+        if (_roomDisposed || isClosed) {
+          return;
+        }
 
         // 应用新房间的记忆音量（若开启按房间记忆）
         applyRoomVolume();
 
-        // 重新拉取房间信息
+        // 重新拉取房间信息前结束 switching 状态，确保 generation 校验正常
+        _roomSwitching = false;
         loadData();
 
         final pendingSite = _pendingRoomSite;
@@ -4283,6 +4308,7 @@ class LiveRoomController extends PlayerController
         if (pendingSite == null || pendingRoomId == null) {
           break;
         }
+        _roomSwitching = true;
         site = pendingSite;
         roomId = pendingRoomId;
       }
@@ -4671,21 +4697,5 @@ ${errorStackTrace ?? ""}''');
     } catch (e) {
       liveDuration.value = "--:--:--"; // 解析失败时显示占位值
     }
-  }
-
-  // ignore: unused_element
-  void _legacyOnClose() {
-    WidgetsBinding.instance.removeObserver(this);
-    if (Platform.isWindows) {
-      windowManager.removeListener(this);
-    }
-    scrollController.removeListener(scrollListener);
-    _cancelAutoExitTimers();
-    _positionSubscription?.cancel();
-
-    liveDanmaku.stop();
-    danmakuController = null;
-    _liveDurationTimer?.cancel(); // 页面关闭时取消计时器
-    super.onClose();
   }
 }

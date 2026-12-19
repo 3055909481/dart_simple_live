@@ -767,9 +767,9 @@ class StripchatSite implements LiveSite {
             continue;
           }
           out[username] = LiveBatchStatus(
-            isLive: _parseIsLive(item["isLive"]),
+            isLive: _parseIsLive(item["isLive"] ?? item["isOnline"]),
             title: item["topic"]?.toString(),
-            online: int.tryParse("${item["viewers"] ?? 0}"),
+            online: int.tryParse("${item["viewersCount"] ?? item["viewers"] ?? 0}"),
           );
         }
         if (out.length >= wanted.length) break;
@@ -872,30 +872,37 @@ class StripchatSite implements LiveSite {
     if (cache == null ||
         DateTime.now().difference(cache.updatedAt) > const Duration(minutes: 5)) {
       final all = <Map<String, dynamic>>[];
-      for (final tag in _primaryTags) {
-        for (var p = 0; p < scanPages; p += 1) {
-          final result = await _getJson(
-            "/api/front/models",
-            queryParameters: {
-              "limit": 60,
-              "offset": p * 60,
-              "primaryTag": tag.id,
-            },
-          );
-          if (result is! Map || result["models"] is! List) {
-            break;
-          }
-          for (final item in result["models"]) {
-            if (item is Map) {
-              all.add(Map<String, dynamic>.from(item));
+      final tagBatches = await Future.wait(
+        _primaryTags.map((tag) async {
+          final tagItems = <Map<String, dynamic>>[];
+          for (var p = 0; p < scanPages; p += 1) {
+            final result = await _getJson(
+              "/api/front/models",
+              queryParameters: {
+                "limit": 60,
+                "offset": p * 60,
+                "primaryTag": tag.id,
+              },
+            );
+            if (result is! Map || result["models"] is! List) {
+              break;
+            }
+            for (final item in result["models"]) {
+              if (item is Map) {
+                tagItems.add(Map<String, dynamic>.from(item));
+              }
+            }
+            final total = result["filteredCount"] ?? 0;
+            final totalInt = total is int ? total : int.tryParse("$total") ?? 0;
+            if ((p + 1) * 60 >= totalInt) {
+              break;
             }
           }
-          final total = result["filteredCount"] ?? 0;
-          final totalInt = total is int ? total : int.tryParse("$total") ?? 0;
-          if ((p + 1) * 60 >= totalInt) {
-            break;
-          }
-        }
+          return tagItems;
+        }),
+      );
+      for (final items in tagBatches) {
+        all.addAll(items);
       }
       final matched = all.where((item) {
         final username = item["username"]?.toString().toLowerCase() ?? "";

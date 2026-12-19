@@ -28,6 +28,8 @@ class DouyuDanmaku implements LiveDanmaku {
 
   @override
   Future start(dynamic args) async {
+    webScoketUtils?.close();
+    webScoketUtils = null;
     webScoketUtils = WebScoketUtils(
       url: serverUrl,
       backupUrls: serverUrls.where((url) => url != serverUrl).toList(),
@@ -76,33 +78,33 @@ class DouyuDanmaku implements LiveDanmaku {
   Future stop() async {
     onMessage = null;
     onClose = null;
+    onReady = null;
     webScoketUtils?.close();
+    webScoketUtils = null;
   }
 
   void decodeMessage(List<int> data) {
     try {
-      String? result = deserializeDouyu(data);
-      if (result == null) {
-        return;
-      }
-      var jsonData = sttToJObject(result);
+      for (final result in deserializeDouyuAll(data)) {
+        var jsonData = sttToJObject(result);
 
-      var type = jsonData["type"]?.toString();
-      //斗鱼好像不会返回人气值
-      if (type == "chatmsg") {
-        // 屏蔽阴间弹幕
-        if (jsonData["dms"] == null) {
-          return;
+        var type = jsonData["type"]?.toString();
+        //斗鱼好像不会返回人气值
+        if (type == "chatmsg") {
+          // 屏蔽阴间弹幕
+          if (jsonData["dms"] == null) {
+            continue;
+          }
+          var col = int.tryParse(jsonData["col"].toString()) ?? 0;
+          var liveMsg = LiveMessage(
+            type: LiveMessageType.chat,
+            userName: jsonData["nn"].toString(),
+            message: jsonData["txt"].toString(),
+            color: getColor(col),
+          );
+
+          onMessage?.call(liveMsg);
         }
-        var col = int.tryParse(jsonData["col"].toString()) ?? 0;
-        var liveMsg = LiveMessage(
-          type: LiveMessageType.chat,
-          userName: jsonData["nn"].toString(),
-          message: jsonData["txt"].toString(),
-          color: getColor(col),
-        );
-
-        onMessage?.call(liveMsg);
       }
     } catch (e) {
       CoreLog.error(e);
@@ -116,10 +118,11 @@ class DouyuDanmaku implements LiveDanmaku {
       const int reserved = 0;
 
       List<int> buffer = utf8.encode(body);
+      final packetLength = 4 + 4 + buffer.length + 1;
 
       var writer = BinaryWriter([]);
-      writer.writeInt(4 + 4 + body.length + 1, 4, endian: Endian.little);
-      writer.writeInt(4 + 4 + body.length + 1, 4, endian: Endian.little);
+      writer.writeInt(packetLength, 4, endian: Endian.little);
+      writer.writeInt(packetLength, 4, endian: Endian.little);
       writer.writeInt(clientSendToServer, 2, endian: Endian.little);
       writer.writeInt(encrypted, 1, endian: Endian.little);
       writer.writeInt(reserved, 1, endian: Endian.little);
@@ -132,26 +135,40 @@ class DouyuDanmaku implements LiveDanmaku {
     }
   }
 
-  String? deserializeDouyu(List<int> buffer) {
-    try {
-      var reader = BinaryReader(Uint8List.fromList(buffer));
-      int fullMsgLength = reader.readInt32(
-        endian: Endian.little,
-      ); //fullMsgLength
-      reader.readInt32(endian: Endian.little); //fullMsgLength2
-      int bodyLength = fullMsgLength - 9;
-      reader.readShort(endian: Endian.little); //packType
-      reader.readByte(endian: Endian.little); //encrypted
-      reader.readByte(endian: Endian.little); //reserved
-
-      var bytes = reader.readBytes(bodyLength);
-
-      reader.readByte(endian: Endian.little); //固定为0
-      return utf8.decode(bytes);
-    } catch (e) {
-      CoreLog.error(e);
-      return null;
+  List<String> deserializeDouyuAll(List<int> buffer) {
+    final results = <String>[];
+    final bytes = buffer is Uint8List ? buffer : Uint8List.fromList(buffer);
+    final view = ByteData.sublistView(bytes);
+    var offset = 0;
+    while (offset + 12 <= bytes.length) {
+      final fullMsgLength = view.getInt32(offset, Endian.little);
+      if (fullMsgLength < 9 || offset + 4 + fullMsgLength > bytes.length) {
+        break;
+      }
+      final bodyLength = fullMsgLength - 9;
+      final bodyStart = offset + 12;
+      final bodyEnd = bodyStart + bodyLength;
+      if (bodyEnd > bytes.length) {
+        break;
+      }
+      try {
+        results.add(
+          utf8.decode(
+            Uint8List.sublistView(bytes, bodyStart, bodyEnd),
+            allowMalformed: true,
+          ),
+        );
+      } catch (e) {
+        CoreLog.error(e);
+      }
+      offset += 4 + fullMsgLength;
     }
+    return results;
+  }
+
+  String? deserializeDouyu(List<int> buffer) {
+    final all = deserializeDouyuAll(buffer);
+    return all.isEmpty ? null : all.first;
   }
 
   //辣鸡STT

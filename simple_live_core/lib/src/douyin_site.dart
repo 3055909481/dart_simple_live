@@ -35,9 +35,12 @@ class DouyinSite implements LiveSite {
   /// 用户设置的 cookie
   String cookie = "";
 
+  static const int _maxWebCookieCacheEntries = 64;
+
   void _logDebug(String msg) {
-    // 同时使用 print 和 CoreLog 确保日志输出
-    print("[Douyin] $msg");
+    if (CoreLog.enableLog) {
+      print("[Douyin] $msg");
+    }
     CoreLog.d("[Douyin] $msg");
   }
 
@@ -1062,6 +1065,17 @@ class DouyinSite implements LiveSite {
 
   /// 进入直播间前需要先获取cookie
   /// - [webRid] 直播间RID
+  void _cacheWebCookie(String key, String value) {
+    if (!_webCookieCache.containsKey(key) &&
+        _webCookieCache.length >= _maxWebCookieCacheEntries) {
+      final oldestKey = _webCookieCache.keys.first;
+      _webCookieCache.remove(oldestKey);
+      _webCookieCacheAt.remove(oldestKey);
+    }
+    _webCookieCache[key] = value;
+    _webCookieCacheAt[key] = DateTime.now();
+  }
+
   Future<String> _getWebCookie(String webRid) async {
     final requestHeaders = Map<String, dynamic>.from(await getRequestHeaders());
     final baseCookie = _getCookieHeaderValue(requestHeaders);
@@ -1085,8 +1099,7 @@ class DouyinSite implements LiveSite {
     } catch (e) {
       if (baseCookie.isNotEmpty) {
         _logDebug("获取直播间 Web Cookie 的 HEAD 请求失败，使用已保存 Cookie 继续：$e");
-        _webCookieCache[cacheKey] = baseCookie;
-        _webCookieCacheAt[cacheKey] = DateTime.now();
+        _cacheWebCookie(cacheKey, baseCookie);
         _logElapsed("_getWebCookie($webRid) fallback", stopwatch);
         return baseCookie;
       }
@@ -1111,8 +1124,7 @@ class DouyinSite implements LiveSite {
         dyCookie += "$cookie;";
       }
     });
-    _webCookieCache[cacheKey] = dyCookie;
-    _webCookieCacheAt[cacheKey] = DateTime.now();
+    _cacheWebCookie(cacheKey, dyCookie);
     _logElapsed("_getWebCookie($webRid)", stopwatch);
     return dyCookie;
   }
@@ -1627,16 +1639,10 @@ class DouyinSite implements LiveSite {
     LiveRoomDetail? resolvedDetail;
     try {
       final status = await _tryGetLiveStatus(targetId);
-      if (status == true) {
-        return true;
-      }
-      resolvedDetail = await getRoomDetail(roomId: targetId);
-      if (resolvedDetail.status) {
-        return true;
-      }
       if (status != null) {
         return status;
       }
+      resolvedDetail = await getRoomDetail(roomId: targetId);
       return resolvedDetail.status;
     } catch (e) {
       if (e is CoreError && e.statusCode == 444) {

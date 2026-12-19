@@ -215,7 +215,8 @@ class IptvChannelsController extends BaseController {
   void _applyProbeResort() {
     _resortTimer = null;
     if (_dirtyProbeUrls.isEmpty) return;
-    final dirty = _dirtyProbeUrls..clear();
+    final dirty = Set<String>.from(_dirtyProbeUrls);
+    _dirtyProbeUrls.clear();
     final result = parseResult.value;
     if (result == null) return;
     var lineChanged = false;

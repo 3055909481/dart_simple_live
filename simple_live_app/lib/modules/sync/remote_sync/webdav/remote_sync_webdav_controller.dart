@@ -362,6 +362,11 @@ class RemoteSyncWebDAVController extends BaseController {
             shields: isSyncBlockWord.value,
             shieldPresets: isSyncBlockWord.value,
             customCategories: isSyncCustomCategories.value,
+            accounts: isSyncBilibiliAccount.value || isSyncDouyinAccount.value,
+            accountSites: {
+              if (isSyncBilibiliAccount.value) Constant.kBiliBili,
+              if (isSyncDouyinAccount.value) Constant.kDouyin,
+            },
           ),
           onProgress: onProgress,
         );

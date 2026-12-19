@@ -90,7 +90,7 @@ jobs:
   build-android:
     needs: resolve-targets
     if: ${{ needs.resolve-targets.outputs.build_android == 'true' }}
-    runs-on: macos-latest
+    runs-on: ubuntu-22.04
 
     permissions:
       contents: write
@@ -163,13 +163,6 @@ jobs:
       # 签出代码
       - uses: actions/checkout@v4
 
-      # 设置JAVA环境
-      - uses: actions/setup-java@v4
-        with:
-          distribution: "zulu"
-          java-version: "17"
-          cache: "gradle"
-
       # 设置Flutter
       - name: Flutter action
         uses: subosito/flutter-action@v2
@@ -220,13 +213,6 @@ jobs:
     steps:
       # 签出代码
       - uses: actions/checkout@v4
-
-      # 设置JAVA环境
-      - uses: actions/setup-java@v4
-        with:
-          distribution: "zulu"
-          java-version: "17"
-          cache: "gradle"
 
       # 设置Flutter
       - name: Flutter action
@@ -376,11 +362,13 @@ jobs:
       - name: Resolve release info from version.json
         id: rel
         shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           tag="$(python3 -c 'import json;print(json.load(open("version.json"))["tag"])')"
           ver="$(python3 -c 'import json;print(json.load(open("version.json"))["version"])')"
           notes="$(python3 -c 'import json;print(json.load(open("version.json")).get("notes",""))')"
-          input_tag="${{ inputs.release_tag }}"
+          input_tag="$INPUT_RELEASE_TAG"
           if [[ -n "$input_tag" ]]; then tag="$input_tag"; fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$ver" >> "$GITHUB_OUTPUT"

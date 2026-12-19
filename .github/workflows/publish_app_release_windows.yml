@@ -96,14 +96,19 @@ jobs:
           Write-Host "Using ISCC compiler: $isccCmd"
 
           & $isccCmd "/DMyAppVersion=$cleanVer" "/DSourceDir=$releaseDir" "/DOutputDir=$distDir" "/DOutputFilename=$outputName" $issPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed with exit code $LASTEXITCODE"
+          }
 
           Get-ChildItem -Path $distDir
 
       - name: Resolve ref info
         id: ref_info
         shell: bash
+        env:
+          INPUT_REF: ${{ inputs.ref }}
         run: |
-          ref_name="${{ inputs.ref }}"
+          ref_name="$INPUT_REF"
           if [[ "$ref_name" == refs/tags/* ]]; then
             ref_name="${ref_name#refs/tags/}"
           fi
@@ -124,7 +129,7 @@ jobs:
 
       - name: Upload Release
         if: ${{ inputs.upload_release && steps.ref_info.outputs.is_tag == 'true' }}
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ref_info.outputs.ref_name }}
           name: ${{ steps.ref_info.outputs.ref_name }}

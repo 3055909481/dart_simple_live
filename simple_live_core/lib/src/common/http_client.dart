@@ -42,15 +42,17 @@ class HttpClient {
         options: Options(responseType: ResponseType.plain, headers: header),
         cancelToken: cancel,
       );
-      return result.data;
+      return result.data?.toString() ?? "";
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.badResponse) {
         throw CoreError(
           e.message ?? "",
           statusCode: e.response?.statusCode ?? 0,
         );
+      } else if (e is DioException) {
+        throw CoreError("发送GET请求失败 (${e.type.name}): ${e.message ?? e}");
       } else {
-        throw CoreError("发送GET请求失败");
+        throw CoreError("发送GET请求失败: $e");
       }
     }
   }
@@ -80,8 +82,10 @@ class HttpClient {
           e.message ?? "",
           statusCode: e.response?.statusCode ?? 0,
         );
+      } else if (e is DioException) {
+        throw CoreError("发送GET二进制请求失败 (${e.type.name}): ${e.message ?? e}");
       } else {
-        throw CoreError("发送GET二进制请求失败");
+        throw CoreError("发送GET二进制请求失败: $e");
       }
     }
   }
@@ -105,15 +109,17 @@ class HttpClient {
         options: Options(responseType: ResponseType.json, headers: header),
         cancelToken: cancel,
       );
-      return result.data;
+      return result.data?.toString() ?? "";
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.badResponse) {
         throw CoreError(
           e.message ?? "",
           statusCode: e.response?.statusCode ?? 0,
         );
+      } else if (e is DioException) {
+        throw CoreError("发送GET请求失败 (${e.type.name}): ${e.message ?? e}");
       } else {
-        throw CoreError("发送GET请求失败");
+        throw CoreError("发送GET请求失败: $e");
       }
     }
   }
@@ -184,9 +190,17 @@ class HttpClient {
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.badResponse) {
         //throw CoreError(e.message, statusCode: e.response?.statusCode ?? 0);
-        return e.response!;
+        if (e.response != null) {
+          return e.response!;
+        }
+        throw CoreError(
+          e.message ?? "发送HEAD请求失败",
+          statusCode: e.response?.statusCode ?? 0,
+        );
+      } else if (e is DioException) {
+        throw CoreError("发送HEAD请求失败 (${e.type.name}): ${e.message ?? e}");
       } else {
-        throw CoreError("发送HEAD请求失败");
+        throw CoreError("发送HEAD请求失败: $e");
       }
     }
   }

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -250,9 +252,33 @@ class ParseController extends GetxController {
   Future<String> getLocation(String url) =>
       _getLocationWith(_redirectClient, url);
 
+  static bool _isAllowedRedirectUri(Uri uri) {
+    if (uri.scheme != 'http' && uri.scheme != 'https') {
+      return false;
+    }
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty || host == 'localhost' || host.endsWith('.localhost')) {
+      return false;
+    }
+    final ip = InternetAddress.tryParse(host);
+    if (ip != null) {
+      if (ip.isLoopback || ip.isLinkLocal || ip.isMulticast) return false;
+      if (ip.type == InternetAddressType.IPv4) {
+        final b = ip.rawAddress;
+        if (b[0] == 10 || b[0] == 127 || b[0] == 0) return false;
+        if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return false;
+        if (b[0] == 192 && b[1] == 168) return false;
+        if (b[0] == 169 && b[1] == 254) return false;
+      } else if (ip.type == InternetAddressType.IPv6 && (ip.rawAddress[0] & 0xfe) == 0xfc) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   static Future<String> _getLocationWith(Dio client, String url) async {
     final parsed = Uri.tryParse(url);
-    if (parsed == null || !parsed.hasScheme) {
+    if (parsed == null || !_isAllowedRedirectUri(parsed)) {
       return "";
     }
     var current = parsed;
@@ -260,6 +286,9 @@ class ParseController extends GetxController {
       for (var redirectCount = 0;
           redirectCount < _maxRedirects;
           redirectCount++) {
+        if (!_isAllowedRedirectUri(current)) {
+          return "";
+        }
         final response = await client.getUri<dynamic>(
           current,
           options: Options(
@@ -287,6 +316,14 @@ class ParseController extends GetxController {
       Log.logPrint(e);
     }
     return "";
+  }
+
+  @override
+  void onClose() {
+    roomJumpToController.dispose();
+    getUrlController.dispose();
+    _redirectClient.close(force: true);
+    super.onClose();
   }
 
   static String extractHttpUrl(String text) {

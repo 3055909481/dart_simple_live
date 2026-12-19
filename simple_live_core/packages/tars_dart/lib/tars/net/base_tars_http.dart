@@ -17,7 +17,7 @@ class BaseTarsHttp {
   final String servantName;
   final Map<String, String> headers;
 
-  var timeOut = 60000;
+  var timeOut = 15000;
   var debugLog = false;
   late final Dio dio;
   final logger = Logger();
@@ -26,12 +26,15 @@ class BaseTarsHttp {
     this.baseUrl,
     this.servantName, {
     this.path = "",
-    this.timeOut = 60000,
+    this.timeOut = 15000,
     this.debugLog = false,
     this.headers = const {},
   }) {
+    final timeoutDuration = Duration(milliseconds: timeOut);
     dio = Dio(BaseOptions(
-        connectTimeout: Duration(seconds: timeOut),
+        connectTimeout: timeoutDuration,
+        receiveTimeout: timeoutDuration,
+        sendTimeout: timeoutDuration,
         baseUrl: baseUrl,
         responseType: ResponseType.bytes,
         headers: {
@@ -60,11 +63,15 @@ class BaseTarsHttp {
   Future<TupResponse<RSP>> tupRequestWithRspCode<REQ, RSP>(
       String methodName, REQ tReq, RSP tRsp) async {
     final data = buildRequest(methodName, tReq);
-    dio.options.headers[HttpHeaders.contentLengthHeader] = data.lengthInBytes;
     logger.d("send tupRequest, methodName:$methodName");
     final result = await dio.post<List<int>>(
       path,
-      data: Stream.fromIterable(data.map((e) => [e])),
+      data: Stream.value(data),
+      options: Options(
+        headers: {
+          HttpHeaders.contentLengthHeader: data.lengthInBytes,
+        },
+      ),
     );
     final value = result.data;
     return tupResponseDecode(methodName, value!, tRsp);
@@ -74,11 +81,15 @@ class BaseTarsHttp {
   Future<TupResponse<void>> tupRequestWithRspCodeNoRsp<REQ>(
       String methodName, REQ tReq) async {
     final data = buildRequest(methodName, tReq);
-    dio.options.headers[HttpHeaders.contentLengthHeader] = data.lengthInBytes;
     logger.d("send tupRequestNoRsp, methodName:$methodName");
     final result = await dio.post<List<int>>(
       path,
-      data: Stream.fromIterable(data.map((e) => [e])),
+      data: Stream.value(data),
+      options: Options(
+        headers: {
+          HttpHeaders.contentLengthHeader: data.lengthInBytes,
+        },
+      ),
     );
     final value = result.data;
     return tupEmptyResponseDecode(methodName, value!);

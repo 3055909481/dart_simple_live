@@ -44,6 +44,13 @@ class MultiRoomPlayerController extends GetxController {
   int _lineIndex = 0;
   bool _disposed = false;
   int _loadGeneration = 0;
+  Future<void> _lifecycleChain = Future<void>.value();
+
+  Future<void> _runSerialized(Future<void> Function() action) {
+    final next = _lifecycleChain.catchError((_) {}).then((_) => action());
+    _lifecycleChain = next;
+    return next;
+  }
 
   bool _isLoadCurrent(int generation) {
     return !_disposed && generation == _loadGeneration;
@@ -60,7 +67,10 @@ class MultiRoomPlayerController extends GetxController {
   @override
   void onInit() {
     super.onInit();
-    unawaited(MpvOptionsService.applyToPlayer(player));
+    unawaited(_runSerialized(() async {
+      if (_disposed) return;
+      await MpvOptionsService.applyToPlayer(player);
+    }));
     unawaited(load());
   }
 
@@ -73,7 +83,10 @@ class MultiRoomPlayerController extends GetxController {
     errorText.value = "";
     liveStatus.value = false;
     try {
-      await player.stop();
+      await _runSerialized(() async {
+        if (!_isLoadCurrent(generation)) return;
+        await player.stop();
+      });
       if (!_isLoadCurrent(generation)) {
         return;
       }
@@ -211,8 +224,14 @@ class MultiRoomPlayerController extends GetxController {
   void onClose() {
     _disposed = true;
     _loadGeneration += 1;
-    unawaited(player.stop());
-    unawaited(player.dispose());
+    unawaited(_runSerialized(() async {
+      try {
+        await player.stop();
+      } catch (_) {}
+      try {
+        await player.dispose();
+      } catch (_) {}
+    }));
     super.onClose();
   }
 }

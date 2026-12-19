@@ -24,8 +24,8 @@ Request Headers：${HttpLogSanitizer.redact(options.headers)}''');
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
-    var time =
-        DateTime.now().millisecondsSinceEpoch - err.requestOptions.extra["ts"];
+    final ts = err.requestOptions.extra["ts"] as int?;
+    final time = ts != null ? DateTime.now().millisecondsSinceEpoch - ts : 0;
     if (CoreLog.requestLogType == RequestLogType.all) {
       CoreLog.e(
         '''[HTTP Error] [${err.type}] [Time:${time}ms]
@@ -53,9 +53,8 @@ Response Data：${HttpLogSanitizer.redact(err.response?.data)}''',
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
-    var time =
-        DateTime.now().millisecondsSinceEpoch -
-        response.requestOptions.extra["ts"];
+    final ts = response.requestOptions.extra["ts"] as int?;
+    final time = ts != null ? DateTime.now().millisecondsSinceEpoch - ts : 0;
     if (CoreLog.requestLogType == RequestLogType.all) {
       CoreLog.i('''[HTTP Response] [time:${time}ms]
 Request Method：${response.requestOptions.method}

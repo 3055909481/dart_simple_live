@@ -98,6 +98,7 @@ class SyncController extends BaseController {
   }
 
   void _startTimer() {
+    _timer?.cancel();
     countDown.value = 600;
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       countDown.value--;

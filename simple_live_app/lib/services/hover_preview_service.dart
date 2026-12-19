@@ -92,18 +92,23 @@ class HoverPreviewService extends GetxService {
           logLevel: MPVLogLevel.error,
         ),
       );
-      _player = player;
       await MpvOptionsService.applyToPlayer(player);
       if (generation != _loadGeneration || _disposed) {
         await player.dispose();
         return;
       }
+      _player = player;
       _videoController = VideoController(
         player,
         configuration: MpvOptionsService.videoControllerConfiguration(),
       );
       await player.open(Media(url, httpHeaders: playUrl.headers));
-      if (generation != _loadGeneration || _disposed) return;
+      if (generation != _loadGeneration || _disposed) {
+        if (identical(_player, player)) {
+          await _disposePlayer();
+        }
+        return;
+      }
       // 静音预览
       await player.setVolume(
         PlayerVolumePolicy.internalVolume(
@@ -113,8 +118,19 @@ class HoverPreviewService extends GetxService {
           boostEnabled: false,
         ),
       );
-      if (generation != _loadGeneration || _disposed) return;
+      if (generation != _loadGeneration || _disposed) {
+        if (identical(_player, player)) {
+          await _disposePlayer();
+        }
+        return;
+      }
 
+      if (!overlay.mounted) {
+        if (identical(_player, player)) {
+          await _disposePlayer();
+        }
+        return;
+      }
       _showOverlay(overlay, offset, size, item.userName, roomDetail.title);
     } catch (e) {
       Log.d("悬停预览加载失败: ${item.siteId}/${item.roomId} $e");
@@ -132,7 +148,7 @@ class HoverPreviewService extends GetxService {
     String roomTitle,
   ) {
     final vc = _videoController;
-    if (vc == null) return;
+    if (vc == null || !overlay.mounted) return;
     final screen = MediaQuery.of(overlay.context).size;
     final left = (anchorOffset.dx + anchorSize.width + _edgePadding)
         .clamp(_edgePadding, screen.width - previewWidth - _edgePadding)

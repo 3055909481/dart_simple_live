@@ -1,5 +1,5 @@
-name: app-build-action
-#鎺ㄩ€乀ag鏃惰Е鍙?
+name: tv-app-dev-build-action
+# 推送 Tag 时触发
 on:
   workflow_dispatch:
   push:
@@ -7,13 +7,11 @@ on:
       - "dev_tv_v*"
 jobs:
   build-tv:
-    runs-on: macos-latest
+    runs-on: ubuntu-22.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: dev
 
       - name: Prepare Android keystore
         shell: bash
@@ -59,4 +57,4 @@ jobs:
             simple_live_tv_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
             simple_live_tv_app/build/app/outputs/flutter-apk/app-x86_64-release.apk
 
-      - run: echo "馃崗 This job's status is ${{ job.status }}."
+      - run: echo "This job's status is ${{ job.status }}."

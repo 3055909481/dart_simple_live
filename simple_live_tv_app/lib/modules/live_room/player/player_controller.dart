@@ -360,12 +360,18 @@ class PlayerController extends BaseController
   void mediaError(String error) {}
 
   @override
-  void onClose() async {
+  void onClose() {
     Log.w("播放器关闭");
+    hideControlsTimer?.cancel();
+    hideControlsTimer = null;
+    hideSeekTipTimer?.cancel();
+    hideSeekTipTimer = null;
     disposeStream();
     disposeDanmakuController();
-    await resetSystem();
-    await player.dispose();
+    unawaited(() async {
+      await resetSystem();
+      await player.dispose();
+    }());
     super.onClose();
   }
 }

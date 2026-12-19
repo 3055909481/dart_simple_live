@@ -361,6 +361,9 @@ class _KuaishouProtoReader {
 
   List<int> readBytes() {
     final length = readVarint();
+    if (length < 0) {
+      throw FormatException("Invalid negative protobuf bytes length: $length");
+    }
     final end = _offset + length;
     if (end > _data.length) {
       throw FormatException("Unexpected protobuf bytes EOF");
@@ -384,6 +387,9 @@ class _KuaishouProtoReader {
         break;
       case 2:
         final length = readVarint();
+        if (length < 0) {
+          throw FormatException("Invalid negative protobuf skip length: $length");
+        }
         _offset += length;
         break;
       case 5:

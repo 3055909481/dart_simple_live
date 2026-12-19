@@ -26,7 +26,7 @@ class DouyinDanmakuArgs {
       "webRid": webRid,
       "roomId": roomId,
       "userId": userId,
-      "cookie": cookie,
+      "cookie": cookie.isEmpty ? "" : "<redacted>",
     });
   }
 }
@@ -52,12 +52,17 @@ class DouyinDanmaku implements LiveDanmaku {
   Timer? _flushChatTimer;
   _DouyinImContext? _imContext;
   bool _contextRefreshUsed = false;
+  bool _stopped = false;
   static const int _maxChatFlushBatch = 50;
   static const Duration _chatFlushInterval = Duration(milliseconds: 80);
+  static final RegExp _emojiTokenRegExp = RegExp(r'\[[^\[\]]{1,16}\]');
 
   @override
   Future start(dynamic args) async {
     final startStopwatch = Stopwatch()..start();
+    _stopped = false;
+    webScoketUtils?.close();
+    webScoketUtils = null;
     danmakuArgs = args as DouyinDanmakuArgs;
     _contextRefreshUsed = false;
     try {
@@ -65,6 +70,7 @@ class DouyinDanmaku implements LiveDanmaku {
     } catch (e) {
       CoreLog.w("[DouyinDanmaku] 动态弹幕上下文获取失败，使用兼容地址：$e");
     }
+    if (_stopped) return;
     _openWebSocket(args);
     startStopwatch.stop();
     CoreLog.i(
@@ -307,9 +313,11 @@ class DouyinDanmaku implements LiveDanmaku {
   }
 
   Future<void> _refreshContextAndReconnect(dynamic args, String error) async {
+    if (_stopped) return;
     CoreLog.w("[DouyinDanmaku] 动态推送连接失败，刷新 IM 上下文：$error");
     try {
       final context = await _fetchImContext();
+      if (_stopped) return;
       if (context != null) {
         webScoketUtils?.close();
         _imContext = context;
@@ -319,7 +327,9 @@ class DouyinDanmaku implements LiveDanmaku {
     } catch (e) {
       CoreLog.w("[DouyinDanmaku] 刷新 IM 上下文失败：$e");
     }
-    onClose?.call("服务器连接失败（动态上下文刷新后握手失败）$error");
+    if (!_stopped) {
+      onClose?.call("服务器连接失败（动态上下文刷新后握手失败）$error");
+    }
   }
 
   @override
@@ -330,16 +340,26 @@ class DouyinDanmaku implements LiveDanmaku {
   }
 
   void decodeMessage(args) {
-    final stopwatch = Stopwatch()..start();
-    var wssPackage = PushFrame.fromBuffer(args);
-    var decompressed = gzip.decode(wssPackage.payload);
-    var payloadPackage = Response.fromBuffer(decompressed);
-    final counts = _consumeResponse(payloadPackage, logId: wssPackage.logId);
-    stopwatch.stop();
-    if (stopwatch.elapsedMilliseconds >= 16 || counts.$2 >= 20) {
-      CoreLog.i(
-        "[DouyinDanmaku] decodeMessage 耗时 ${stopwatch.elapsedMilliseconds}ms messages=${counts.$1} chats=${counts.$2}",
-      );
+    try {
+      final stopwatch = Stopwatch()..start();
+      var wssPackage = PushFrame.fromBuffer(args);
+      if (wssPackage.payload.isEmpty) {
+        return;
+      }
+      final payload = wssPackage.payload;
+      final isGzip =
+          payload.length >= 2 && payload[0] == 0x1f && payload[1] == 0x8b;
+      var decompressed = isGzip ? gzip.decode(payload) : payload;
+      var payloadPackage = Response.fromBuffer(decompressed);
+      final counts = _consumeResponse(payloadPackage, logId: wssPackage.logId);
+      stopwatch.stop();
+      if (stopwatch.elapsedMilliseconds >= 16 || counts.$2 >= 20) {
+        CoreLog.i(
+          "[DouyinDanmaku] decodeMessage 耗时 ${stopwatch.elapsedMilliseconds}ms messages=${counts.$1} chats=${counts.$2}",
+        );
+      }
+    } catch (e) {
+      CoreLog.error(e);
     }
   }
 
@@ -482,7 +502,7 @@ class DouyinDanmaku implements LiveDanmaku {
       return;
     }
     var start = 0;
-    for (final match in RegExp(r'\[[^\[\]]{1,16}\]').allMatches(text)) {
+    for (final match in _emojiTokenRegExp.allMatches(text)) {
       final token = match.group(0);
       if (token == null) {
         continue;
@@ -569,6 +589,7 @@ class DouyinDanmaku implements LiveDanmaku {
 
   @override
   Future stop() async {
+    _stopped = true;
     _flushChatTimer?.cancel();
     _flushChatTimer = null;
     _pendingChatMessages.clear();
@@ -576,6 +597,7 @@ class DouyinDanmaku implements LiveDanmaku {
     onClose = null;
     onReady = null;
     webScoketUtils?.close();
+    webScoketUtils = null;
   }
 }
 

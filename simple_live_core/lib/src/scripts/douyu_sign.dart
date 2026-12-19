@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dart_quickjs/dart_quickjs.dart';
 
 class DouyuSign {
@@ -8,20 +10,23 @@ class DouyuSign {
   /// [did] 为设备号：登录态应传 cookie 中的 acf_did，匿名态传本设备持久化的
   /// 随机 did，使签名身份与请求 Cookie 一致；不传时退回历史共享常量。
   static String getSign(String html, String rid, [String? did]) {
-    JsRuntime flutterJs = JsRuntime(
+    final JsRuntime flutterJs = JsRuntime(
       memoryLimit: 4 * 1024 * 1024,
       maxStackSize: 64 * 1024,
     );
+    try {
+      flutterJs.eval(kCryptoJs);
 
-    flutterJs.eval(kCryptoJs);
-
-    var signDid = (did == null || did.trim().isEmpty)
-        ? "10000000000000000000000000001501"
-        : did.trim();
-    var time = (DateTime.now().millisecondsSinceEpoch / 1000).round();
-    flutterJs.eval(html);
-    var data = flutterJs.eval("ub98484234('$rid','$signDid','$time')");
-    flutterJs.dispose();
-    return data;
+      var signDid = (did == null || did.trim().isEmpty)
+          ? "10000000000000000000000000001501"
+          : did.trim();
+      var time = (DateTime.now().millisecondsSinceEpoch / 1000).round();
+      flutterJs.eval(html);
+      return flutterJs.eval(
+        "ub98484234(${jsonEncode(rid)},${jsonEncode(signDid)},${jsonEncode(time.toString())})",
+      );
+    } finally {
+      flutterJs.dispose();
+    }
   }
 }

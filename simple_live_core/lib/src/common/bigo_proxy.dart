@@ -21,6 +21,11 @@ class BigoProxy {
   HttpServer? _server;
   int? _port;
   Future<int>? _starting;
+  HttpClient? _httpClient;
+  final Set<String> _allowedUrls = {};
+  final Set<String> _allowedHosts = {};
+
+  static const int _maxAllowedEntries = 256;
 
   static const String _browserUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -28,6 +33,46 @@ class BigoProxy {
 
   bool get isRunning => _server != null;
   int? get port => _port;
+
+  void _allowUri(Uri uri) {
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty || _isDisallowedHost(host)) return;
+    if (_allowedHosts.length >= _maxAllowedEntries) {
+      _allowedHosts.clear();
+    }
+    _allowedHosts.add(host);
+    final url = uri.toString();
+    if (_allowedUrls.length >= _maxAllowedEntries) {
+      _allowedUrls.clear();
+    }
+    _allowedUrls.add(url);
+  }
+
+  bool _isAllowedTarget(Uri uri) {
+    if (uri.scheme != 'http' && uri.scheme != 'https') return false;
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty || _isDisallowedHost(host)) return false;
+    return _allowedUrls.contains(uri.toString()) || _allowedHosts.contains(host);
+  }
+
+  bool _isDisallowedHost(String host) {
+    if (host == 'localhost' || host.endsWith('.localhost')) return true;
+    final ip = InternetAddress.tryParse(host);
+    if (ip == null) return false;
+    if (ip.isLoopback || ip.isLinkLocal || ip.isMulticast) return true;
+    if (ip.type == InternetAddressType.IPv4) {
+      final b = ip.rawAddress;
+      if (b[0] == 10 || b[0] == 127 || b[0] == 0) return true;
+      if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+      if (b[0] == 192 && b[1] == 168) return true;
+      if (b[0] == 169 && b[1] == 254) return true;
+    } else if (ip.type == InternetAddressType.IPv6) {
+      final b = ip.rawAddress;
+      // fc00::/7 (unique local)
+      if ((b[0] & 0xfe) == 0xfc) return true;
+    }
+    return false;
+  }
 
   Future<int> ensureStarted() {
     final existing = _port;
@@ -77,8 +122,7 @@ class BigoProxy {
   Future<void> _servePlaylist(HttpRequest request, HttpResponse response) async {
     final target = request.uri.queryParameters['url'] ?? '';
     final source = Uri.tryParse(target);
-    if (source == null ||
-        (source.scheme != 'http' && source.scheme != 'https')) {
+    if (source == null || !_isAllowedTarget(source)) {
       response.statusCode = HttpStatus.badRequest;
       response.write('Invalid target');
       await response.close();
@@ -101,7 +145,6 @@ class BigoProxy {
     response.headers.set(HttpHeaders.contentTypeHeader,
         'application/vnd.apple.mpegurl');
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
-    response.headers.set(HttpHeaders.accessControlAllowOriginHeader, '*');
     response.write(rewritten);
     await response.close();
   }
@@ -117,6 +160,11 @@ class BigoProxy {
       }
       // 分片行（相对或绝对 URL）
       final segmentUri = source.resolve(trimmed);
+      if (segmentUri.scheme != 'http' && segmentUri.scheme != 'https') {
+        buffer.writeln(line);
+        continue;
+      }
+      _allowUri(segmentUri);
       final proxy = Uri(
         scheme: 'http',
         host: '127.0.0.1',
@@ -136,8 +184,7 @@ class BigoProxy {
     final target = request.uri.queryParameters['url'] ?? '';
     final seed = int.tryParse(request.uri.queryParameters['seed'] ?? '');
     final source = Uri.tryParse(target);
-    if (source == null ||
-        (source.scheme != 'http' && source.scheme != 'https')) {
+    if (source == null || !_isAllowedTarget(source)) {
       response.statusCode = HttpStatus.badRequest;
       response.write('Invalid target');
       await response.close();
@@ -162,32 +209,40 @@ class BigoProxy {
     response.statusCode = HttpStatus.ok;
     response.headers.set(HttpHeaders.contentTypeHeader, 'video/mp2t');
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
-    response.headers.set(HttpHeaders.accessControlAllowOriginHeader, '*');
     response.add(bytes);
     await response.close();
   }
 
+  HttpClient _getClient() {
+    return _httpClient ??= (HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10));
+  }
+
   Future<_Fetched?> _fetchBytes(String url, {String? referer}) async {
-    final client = HttpClient();
     try {
-      final req = await client.getUrl(Uri.parse(url));
+      final client = _getClient();
+      final req = await client
+          .getUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 15));
       req.headers.set(HttpHeaders.userAgentHeader, _browserUa);
       if (referer != null) req.headers.set(HttpHeaders.refererHeader, referer);
-      final resp = await req.close();
-      final body = await resp.fold<List<int>>(<int>[], (acc, chunk) {
-        acc.addAll(chunk as List<int>);
-        return acc;
-      });
-      return _Fetched(resp.statusCode, Uint8List.fromList(body));
+      final resp = await req.close().timeout(const Duration(seconds: 15));
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in resp.timeout(const Duration(seconds: 15))) {
+        builder.add(chunk);
+      }
+      return _Fetched(resp.statusCode, builder.takeBytes());
     } catch (_) {
       return null;
-    } finally {
-      client.close();
     }
   }
 
   /// 生成代理 URL 交给播放器。
   Future<String> proxyUrlFor(String target) async {
+    final uri = Uri.tryParse(target);
+    if (uri != null) {
+      _allowUri(uri);
+    }
     final p = await ensureStarted();
     return Uri(
       scheme: 'http',
@@ -202,6 +257,10 @@ class BigoProxy {
     await _server?.close(force: true);
     _server = null;
     _port = null;
+    _httpClient?.close(force: true);
+    _httpClient = null;
+    _allowedUrls.clear();
+    _allowedHosts.clear();
   }
 }
 

@@ -244,14 +244,16 @@ class BiliBiliSite implements LiveSite {
         "qn": quality.data,
       },
     );
-    var streamList = result["data"]["playurl_info"]["playurl"]["stream"];
+    var streamList =
+        result["data"]?["playurl_info"]?["playurl"]?["stream"] as List? ??
+        const [];
     for (var streamItem in streamList) {
-      var formatList = streamItem["format"];
+      var formatList = streamItem["format"] as List? ?? const [];
       for (var formatItem in formatList) {
-        var codecList = formatItem["codec"];
+        var codecList = formatItem["codec"] as List? ?? const [];
         for (var codecItem in codecList) {
-          var urlList = codecItem["url_info"];
-          var baseUrl = codecItem["base_url"].toString();
+          var urlList = codecItem["url_info"] as List? ?? const [];
+          var baseUrl = codecItem["base_url"]?.toString() ?? "";
           for (var urlItem in urlList) {
             urls.add("${urlItem["host"]}$baseUrl${urlItem["extra"]}");
           }
@@ -260,11 +262,9 @@ class BiliBiliSite implements LiveSite {
     }
     // 对链接进行排序，包含mcdn的在后
     urls.sort((a, b) {
-      if (a.contains("mcdn")) {
-        return 1;
-      } else {
-        return -1;
-      }
+      final aMcdn = a.contains("mcdn") ? 1 : 0;
+      final bMcdn = b.contains("mcdn") ? 1 : 0;
+      return aMcdn.compareTo(bMcdn);
     });
     return LivePlayUrl(
       urls: urls,
@@ -462,7 +462,14 @@ class BiliBiliSite implements LiveSite {
       queryParameters: queryParams,
       header: await getHeader(),
     );
-    return result["data"];
+    final data = result?["data"];
+    if (data is Map<String, dynamic>) {
+      return data;
+    }
+    if (data is Map) {
+      return Map<String, dynamic>.from(data);
+    }
+    throw CoreError("获取B站房间信息失败：${result?["message"] ?? "数据为空"}");
   }
 
   @override
@@ -545,7 +552,7 @@ class BiliBiliSite implements LiveSite {
       queryParameters: {"room_id": roomId},
       header: await getHeader(),
     );
-    return (asT<int?>(result["data"]["live_status"]) ?? 0) == 1;
+    return (asT<int?>(result?["data"]?["live_status"]) ?? 0) == 1;
   }
 
   /// 免登录批量查询房间状态（按 roomId）。
@@ -705,8 +712,8 @@ class BiliBiliSite implements LiveSite {
     try {
       if (cookie.contains("buvid3")) {
         return {
-          "b_3": RegExp(r"buvid3=(.*?);").firstMatch(cookie)?.group(1) ?? "",
-          "b_4": RegExp(r"buvid4=(.*?);").firstMatch(cookie)?.group(1) ?? "",
+          "b_3": RegExp(r"buvid3=([^;]+)").firstMatch(cookie)?.group(1) ?? "",
+          "b_4": RegExp(r"buvid4=([^;]+)").firstMatch(cookie)?.group(1) ?? "",
         };
       }
 
@@ -727,6 +734,8 @@ class BiliBiliSite implements LiveSite {
 
   static String kImgKey = '';
   static String kSubKey = '';
+  static DateTime? _wbiKeysFetchedAt;
+  static const Duration _wbiKeyTtl = Duration(hours: 6);
   static const List<int> mixinKeyEncTab = [
     46,
     47,
@@ -794,7 +803,11 @@ class BiliBiliSite implements LiveSite {
     52,
   ];
   Future<(String, String)> getWbiKeys() async {
-    if (kImgKey.isNotEmpty && kSubKey.isNotEmpty) {
+    final fetchedAt = _wbiKeysFetchedAt;
+    if (kImgKey.isNotEmpty &&
+        kSubKey.isNotEmpty &&
+        fetchedAt != null &&
+        DateTime.now().difference(fetchedAt) < _wbiKeyTtl) {
       return (kImgKey, kSubKey);
     }
     // 获取最新的 img_key 和 sub_key
@@ -810,6 +823,7 @@ class BiliBiliSite implements LiveSite {
 
     kImgKey = imgKey;
     kSubKey = subKey;
+    _wbiKeysFetchedAt = DateTime.now();
 
     return (imgKey, subKey);
   }

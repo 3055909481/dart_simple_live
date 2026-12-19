@@ -234,6 +234,9 @@ class LocalStorageService extends GetxService {
   // 自定义分区列表（JSON）
   static const String kCustomCategories = "CustomCategories";
 
+  // 关注标签显示顺序（List<String>）
+  static const String kFollowTagOrder = "FollowTagOrder";
+
   late Box settingsBox;
   late Box<String> shieldBox;
   late Box<String> shieldPresetBox;
@@ -246,9 +249,7 @@ class LocalStorageService extends GetxService {
 
   T getValue<T>(dynamic key, T defaultValue) {
     try {
-      final value = settingsBox.get(key, defaultValue: defaultValue) as T;
-      Log.d("Get LocalStorage: $key");
-      return value;
+      return settingsBox.get(key, defaultValue: defaultValue) as T;
     } catch (e) {
       Log.logPrint(e);
       return defaultValue;

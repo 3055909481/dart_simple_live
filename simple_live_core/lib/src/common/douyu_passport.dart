@@ -29,7 +29,8 @@ enum DouyuQrStatus { waiting, scanned, expired, authorized }
 /// 即使请求被上层日志记录，App 的 Log 层也会对 cookie/ltp0 等字段统一打码。
 class DouyuPassport {
   DouyuPassport({Dio? dio})
-      : _dio = dio ??
+      : _ownsClient = dio == null,
+        _dio = dio ??
             Dio(
               BaseOptions(
                 connectTimeout: const Duration(seconds: 15),
@@ -38,6 +39,7 @@ class DouyuPassport {
               ),
             );
 
+  final bool _ownsClient;
   final Dio _dio;
 
   /// Passport 会话内的小型 Cookie 罐：按名字覆盖，仅用于扫码确认链路
@@ -127,6 +129,9 @@ class DouyuPassport {
     _cancelToken = null;
     _sessionCookies.clear();
     _code = '';
+    if (_ownsClient) {
+      _dio.close(force: true);
+    }
   }
 
   Future<Map<String, dynamic>> _passportRequest(

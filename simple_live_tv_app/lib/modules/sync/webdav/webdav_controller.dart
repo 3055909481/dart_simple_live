@@ -66,22 +66,20 @@ class WebDavController extends BaseController {
     final password = LocalStorageService.instance
         .getValue(LocalStorageService.kWebDAVPassword, "");
     davClient = DAVClient(uri, user.value, password);
-    lastRecoverTime.value = Utils.parseTime(
-      DateTime.fromMillisecondsSinceEpoch(
-        LocalStorageService.instance.getValue(
-          LocalStorageService.kWebDAVLastRecoverTime,
-          DateTime.now().millisecondsSinceEpoch,
-        ),
-      ),
+    final recoverMs = LocalStorageService.instance.getValue(
+      LocalStorageService.kWebDAVLastRecoverTime,
+      0,
     );
-    lastUploadTime.value = Utils.parseTime(
-      DateTime.fromMillisecondsSinceEpoch(
-        LocalStorageService.instance.getValue(
-          LocalStorageService.kWebDAVLastUploadTime,
-          DateTime.now().millisecondsSinceEpoch,
-        ),
-      ),
+    lastRecoverTime.value = recoverMs > 0
+        ? Utils.parseTime(DateTime.fromMillisecondsSinceEpoch(recoverMs))
+        : "--";
+    final uploadMs = LocalStorageService.instance.getValue(
+      LocalStorageService.kWebDAVLastUploadTime,
+      0,
     );
+    lastUploadTime.value = uploadMs > 0
+        ? Utils.parseTime(DateTime.fromMillisecondsSinceEpoch(uploadMs))
+        : "--";
     checkIsLogin();
   }
 
@@ -266,7 +264,8 @@ class WebDavController extends BaseController {
         Log.i("已恢复完整配置包：${summary.message}");
         for (final file in archive) {
           if (file.name == _userBilibiliAccountJsonName ||
-              file.name == _userDouyinAccountJsonName) {
+              file.name == _userDouyinAccountJsonName ||
+              file.name == _userKuaishouAccountJsonName) {
             await _recovery(file);
           }
         }
@@ -310,7 +309,7 @@ class WebDavController extends BaseController {
       Log.i('已恢复关注用户列表：${result.logSummary}');
     } else if (file.name == _userFollowTagsJsonName && isSyncFollows.value) {
       final summary = await ProfileBackupService.instance.importProfileJson(
-        utf8.decode(file.content),
+        json.encode({"followUserTags": jsonData}),
         overwrite: true,
         options: const ProfileImportOptions(
           settings: false,
