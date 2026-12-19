@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:simple_live_core/src/common/http_client.dart';
 import 'package:simple_live_core/src/common/core_error.dart';
+import 'package:simple_live_core/src/common/core_log.dart';
 import 'package:simple_live_core/src/common/douyu_passport.dart';
 import 'package:simple_live_core/src/common/platform_identity.dart';
 import 'package:simple_live_core/src/danmaku/douyu_danmaku.dart';

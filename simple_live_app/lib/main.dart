@@ -646,7 +646,7 @@ class MyApp extends StatefulWidget {
     }
   }
 
-  Future<void> _handleGlobalShortcut(KeyDownEvent event) async {
+  static Future<void> _handleGlobalShortcut(KeyDownEvent event) async {
     unawaited(_syncDesktopShortcutCaptureState());
     if (_hasEditableTextFocus) {
       return;
@@ -769,7 +769,7 @@ class MyApp extends StatefulWidget {
     }
   }
 
-  Future<dynamic> _handleDesktopShortcutMethod(MethodCall call) async {
+  static Future<dynamic> _handleDesktopShortcutMethod(MethodCall call) async {
     if (call.method == "shortcutCaptureStateRequested") {
       await _syncDesktopShortcutCaptureState();
       return null;
@@ -792,7 +792,7 @@ class MyApp extends StatefulWidget {
     return null;
   }
 
-  Future<void> _handleDesktopShortcutByPhysicalKey(
+  static Future<void> _handleDesktopShortcutByPhysicalKey(
       String physicalKeyName) async {
     if (_hasEditableTextFocus) {
       return;
