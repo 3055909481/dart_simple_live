@@ -560,7 +560,23 @@ Future initServices() async {
   }
 
   // 更新服务（检查 GitHub Releases）
-  Get.put(UpdateService());
+  final updateService = Get.put(UpdateService());
+  updateService.onBeforeExit = () async {
+    if (Get.isRegistered<LiveRoomController>()) {
+      await Get.find<LiveRoomController>()
+          .closePlayerResources(exitingApp: true);
+    }
+    if (Get.isRegistered<IptvPlayerController>()) {
+      Get.delete<IptvPlayerController>(force: true);
+    }
+    if (Get.isRegistered<HoverPreviewService>()) {
+      HoverPreviewService.instance.onClose();
+    }
+    if (Get.isRegistered<SyncService>()) {
+      SyncService.instance.onClose();
+    }
+    await Log.disposeWriter();
+  };
 
   initCoreLog();
 }
