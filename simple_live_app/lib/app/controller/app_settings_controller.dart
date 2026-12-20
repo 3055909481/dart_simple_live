@@ -77,6 +77,9 @@ class AppSettingsController extends GetxController {
   /// 缩放模式
   var scaleMode = 0.obs;
 
+  /// 竖屏直播间画面布局：0=居中(默认)，1=靠左，2=靠右，3=三屏
+  var verticalDisplayMode = 0.obs;
+
   var themeMode = 0.obs;
 
   var firstRun = false;
@@ -295,6 +298,14 @@ class AppSettingsController extends GetxController {
       LocalStorageService.kPlayerScaleMode,
       0,
     );
+    final savedVerticalDisplayMode = LocalStorageService.instance.getValue(
+      LocalStorageService.kPlayerVerticalDisplayMode,
+      0,
+    );
+    verticalDisplayMode.value =
+        (savedVerticalDisplayMode < 0 || savedVerticalDisplayMode > 3)
+            ? 0
+            : savedVerticalDisplayMode;
 
     playerVolume.value = LocalStorageService.instance.getValue(
       LocalStorageService.kPlayerVolume,
@@ -2287,6 +2298,15 @@ class AppSettingsController extends GetxController {
     LocalStorageService.instance.setValue(
       LocalStorageService.kPlayerScaleMode,
       value,
+    );
+  }
+
+  void setVerticalDisplayMode(int value) {
+    final normalized = (value < 0 || value > 3) ? 0 : value;
+    verticalDisplayMode.value = normalized;
+    LocalStorageService.instance.setValue(
+      LocalStorageService.kPlayerVerticalDisplayMode,
+      normalized,
     );
   }
 

@@ -1,13 +1,13 @@
 {
-  "version": "1.0.41",
-  "tag": "v1.0.41",
-  "notes": "## v1.0.41 更新说明\n\n- 修复 Windows 自动更新后程序关闭但未重启的问题（改用独立 `.cmd` 启动器与 UAC 提权，避免子进程随 GUI 退出）\n- 消除多平台状态刷新请求放大：快手 Cookie/DID 会话缓存与轻量状态解析（4→1）、抖音去掉冗余 `getRoomDetail`/`reflow` 级联、Bigo 离线不再请求 3 次令牌（4→1）、Stripchat 移除 20 次列表兜底风暴、虎牙优先使用轻量 JSON 接口、虎牙/斗鱼房间信息 10s 缓存、B 站 `getBuvid` 并发复用与 412 风控透传\n- 优化关注刷新调度与防风控：分平台独立限流并发（全局放宽至 8）、通用 `444`/`412`/`429`/`403` 熔断、去掉每条 Hive `compact()` 并改为 `putAll` 批量写库、直播间内轮询放宽至 30s、修复冷却误清进度条与抖音自动续刷差一 BUG\n- TV 端同步接入 B 站批量查询与分平台限流暂停",
+  "version": "1.0.42",
+  "tag": "v1.0.42",
+  "notes": "## v1.0.42 更新说明\n\n- 直播间新增竖屏画面布局切换按钮：支持居中（默认）、靠左、靠右、三屏画面四种模式，仅在竖屏直播间显示并生效\n- 播放设置抽屉与移动端底部设置弹窗同步支持切换竖屏画面布局并持久化保存\n- 三屏模式复用当前视频纹理在左右两侧无缝填充，横竖屏切换时自动同步对齐与背景",
   "released": "2026-12-20",
   "assets": {
     "windows": {
-      "zip": "simple_live_app-1.0.41+10041-windows.zip",
-      "msix": "simple_live_app-1.0.41+10041-windows.msix"
+      "zip": "simple_live_app-1.0.42+10042-windows.zip",
+      "msix": "simple_live_app-1.0.42+10042-windows.msix"
     }
   },
-  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.41"
+  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.42"
 }

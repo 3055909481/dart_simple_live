@@ -683,6 +683,8 @@ Widget _buildFullBottomBar(
               ),
             ),
             const Expanded(child: SizedBox()),
+            if (controller.isVertical.value)
+              _buildVerticalDisplayModeButton(controller),
             IconButton(
               key: volumeButtonKey,
               onPressed: () {
@@ -884,6 +886,8 @@ Widget _buildNormalBottomBar(
                   ),
                 ),
                 const Expanded(child: SizedBox()),
+                if (controller.isVertical.value)
+                  _buildVerticalDisplayModeButton(controller),
                 IconButton(
                   key: volumeButtonKey,
                   onPressed: () {
@@ -983,6 +987,8 @@ Widget _buildCompactNormalBottomBar(
             color: Colors.white,
           ),
         ),
+        if (controller.isVertical.value)
+          _buildVerticalDisplayModeButton(controller, compact: true),
         IconButton(
           key: volumeButtonKey,
           tooltip: "音量",
@@ -1303,57 +1309,185 @@ void showPlayerSettings(LiveRoomController controller) {
     width: 320,
     useSystem: true,
     child: Obx(
-      () => RadioGroup(
-        groupValue: AppSettingsController.instance.scaleMode.value,
-        onChanged: (e) {
-          AppSettingsController.instance.setScaleMode(e ?? 0);
-          controller.updateScaleMode();
-        },
-        child: ListView(
-          padding: AppStyle.edgeInsetsV12,
-          children: [
+      () => ListView(
+        padding: AppStyle.edgeInsetsV12,
+        children: [
+          Padding(
+            padding: AppStyle.edgeInsetsH16,
+            child: Text(
+              "画面尺寸",
+              style: Get.textTheme.titleMedium,
+            ),
+          ),
+          RadioGroup<int>(
+            groupValue: AppSettingsController.instance.scaleMode.value,
+            onChanged: (e) {
+              AppSettingsController.instance.setScaleMode(e ?? 0);
+              controller.updateScaleMode();
+            },
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                RadioListTile(
+                  value: 0,
+                  contentPadding: AppStyle.edgeInsetsH4,
+                  title: Text("适应"),
+                  visualDensity: VisualDensity.compact,
+                ),
+                RadioListTile(
+                  value: 1,
+                  contentPadding: AppStyle.edgeInsetsH4,
+                  title: Text("拉伸"),
+                  visualDensity: VisualDensity.compact,
+                ),
+                RadioListTile(
+                  value: 2,
+                  contentPadding: AppStyle.edgeInsetsH4,
+                  title: Text("铺满"),
+                  visualDensity: VisualDensity.compact,
+                ),
+                RadioListTile(
+                  value: 3,
+                  contentPadding: AppStyle.edgeInsetsH4,
+                  title: Text("16:9"),
+                  visualDensity: VisualDensity.compact,
+                ),
+                RadioListTile(
+                  value: 4,
+                  contentPadding: AppStyle.edgeInsetsH4,
+                  title: Text("4:3"),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+          ),
+          if (controller.isVertical.value) ...[
+            const Divider(),
             Padding(
               padding: AppStyle.edgeInsetsH16,
               child: Text(
-                "画面尺寸",
+                "竖屏画面",
                 style: Get.textTheme.titleMedium,
               ),
             ),
-            const RadioListTile(
-              value: 0,
-              contentPadding: AppStyle.edgeInsetsH4,
-              title: Text("适应"),
-              visualDensity: VisualDensity.compact,
-            ),
-            const RadioListTile(
-              value: 1,
-              contentPadding: AppStyle.edgeInsetsH4,
-              title: Text("拉伸"),
-              visualDensity: VisualDensity.compact,
-            ),
-            const RadioListTile(
-              value: 2,
-              contentPadding: AppStyle.edgeInsetsH4,
-              title: Text("铺满"),
-              visualDensity: VisualDensity.compact,
-            ),
-            const RadioListTile(
-              value: 3,
-              contentPadding: AppStyle.edgeInsetsH4,
-              title: Text("16:9"),
-              visualDensity: VisualDensity.compact,
-            ),
-            const RadioListTile(
-              value: 4,
-              contentPadding: AppStyle.edgeInsetsH4,
-              title: Text("4:3"),
-              visualDensity: VisualDensity.compact,
+            RadioGroup<int>(
+              groupValue:
+                  AppSettingsController.instance.verticalDisplayMode.value,
+              onChanged: (e) {
+                controller.setVerticalDisplayMode(e ?? 0, showTip: false);
+              },
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  RadioListTile(
+                    value: 0,
+                    contentPadding: AppStyle.edgeInsetsH4,
+                    title: Text("居中（默认）"),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  RadioListTile(
+                    value: 1,
+                    contentPadding: AppStyle.edgeInsetsH4,
+                    title: Text("靠左"),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  RadioListTile(
+                    value: 2,
+                    contentPadding: AppStyle.edgeInsetsH4,
+                    title: Text("靠右"),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  RadioListTile(
+                    value: 3,
+                    contentPadding: AppStyle.edgeInsetsH4,
+                    title: Text("三屏画面"),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
             ),
           ],
-        ),
+        ],
       ),
     ),
   );
+}
+
+IconData _verticalDisplayModeIcon(int mode) {
+  switch (mode) {
+    case 1:
+      return Icons.align_horizontal_left;
+    case 2:
+      return Icons.align_horizontal_right;
+    case 3:
+      return Icons.view_column;
+    default:
+      return Icons.align_horizontal_center;
+  }
+}
+
+Widget _buildVerticalDisplayModeButton(
+  LiveRoomController controller, {
+  bool compact = false,
+}) {
+  return Obx(() {
+    final currentMode =
+        AppSettingsController.instance.verticalDisplayMode.value;
+    final label = controller.verticalDisplayModeLabel;
+    final icon = _verticalDisplayModeIcon(currentMode);
+    PopupMenuItem<int> buildItem(int value, String title) {
+      final selected = currentMode == value;
+      return PopupMenuItem<int>(
+        value: value,
+        child: Row(
+          children: [
+            Icon(
+              _verticalDisplayModeIcon(value),
+              size: 18,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(title)),
+            if (selected) const Icon(Icons.check, size: 18),
+          ],
+        ),
+      );
+    }
+
+    return PopupMenuButton<int>(
+      tooltip: "竖屏画面：$label",
+      onOpened: () => controller.hideControlsTimer?.cancel(),
+      onCanceled: controller.resetHideControlsTimer,
+      onSelected: (value) {
+        controller.resetHideControlsTimer();
+        controller.setVerticalDisplayMode(value);
+      },
+      itemBuilder: (_) => [
+        buildItem(0, "居中（默认）"),
+        buildItem(1, "靠左"),
+        buildItem(2, "靠右"),
+        buildItem(3, "三屏画面"),
+      ],
+      child: compact
+          ? Padding(
+              padding: const EdgeInsets.all(8),
+              child: Icon(icon, color: Colors.white, size: 22),
+            )
+          : Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, color: Colors.white, size: 20),
+                  const SizedBox(width: 4),
+                  Text(
+                    label,
+                    style: const TextStyle(color: Colors.white, fontSize: 15),
+                  ),
+                ],
+              ),
+            ),
+    );
+  });
 }
 
 // ==================== 长按快捷入口 ====================

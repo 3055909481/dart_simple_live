@@ -3370,42 +3370,89 @@ class LiveRoomController extends PlayerController
     Utils.showBottomSheet(
       title: "画面尺寸",
       child: Obx(
-        () => RadioGroup(
-          groupValue: AppSettingsController.instance.scaleMode.value,
-          onChanged: (e) {
-            AppSettingsController.instance.setScaleMode(e ?? 0);
-            updateScaleMode();
-          },
-          child: ListView(
-            padding: AppStyle.edgeInsetsV12,
-            children: const [
-              RadioListTile(
-                value: 0,
-                title: Text("适应"),
-                visualDensity: VisualDensity.compact,
+        () => ListView(
+          padding: AppStyle.edgeInsetsV12,
+          children: [
+            RadioGroup<int>(
+              groupValue: AppSettingsController.instance.scaleMode.value,
+              onChanged: (e) {
+                AppSettingsController.instance.setScaleMode(e ?? 0);
+                updateScaleMode();
+              },
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  RadioListTile(
+                    value: 0,
+                    title: Text("适应"),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  RadioListTile(
+                    value: 1,
+                    title: Text("拉伸"),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  RadioListTile(
+                    value: 2,
+                    title: Text("铺满"),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  RadioListTile(
+                    value: 3,
+                    title: Text("16:9"),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  RadioListTile(
+                    value: 4,
+                    title: Text("4:3"),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
               ),
-              RadioListTile(
-                value: 1,
-                title: Text("拉伸"),
-                visualDensity: VisualDensity.compact,
+            ),
+            if (isVertical.value) ...[
+              const Divider(),
+              Padding(
+                padding: AppStyle.edgeInsetsH16,
+                child: Text(
+                  "竖屏画面",
+                  style: Get.textTheme.titleMedium,
+                ),
               ),
-              RadioListTile(
-                value: 2,
-                title: Text("铺满"),
-                visualDensity: VisualDensity.compact,
-              ),
-              RadioListTile(
-                value: 3,
-                title: Text("16:9"),
-                visualDensity: VisualDensity.compact,
-              ),
-              RadioListTile(
-                value: 4,
-                title: Text("4:3"),
-                visualDensity: VisualDensity.compact,
+              RadioGroup<int>(
+                groupValue:
+                    AppSettingsController.instance.verticalDisplayMode.value,
+                onChanged: (e) {
+                  setVerticalDisplayMode(e ?? 0, showTip: false);
+                },
+                child: const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    RadioListTile(
+                      value: 0,
+                      title: Text("居中（默认）"),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    RadioListTile(
+                      value: 1,
+                      title: Text("靠左"),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    RadioListTile(
+                      value: 2,
+                      title: Text("靠右"),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    RadioListTile(
+                      value: 3,
+                      title: Text("三屏画面"),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
               ),
             ],
-          ),
+          ],
         ),
       ),
     );

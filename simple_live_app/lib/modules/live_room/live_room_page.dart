@@ -778,6 +778,8 @@ class LiveRoomPage extends GetView<LiveRoomController> {
 
   Widget _buildReadyMediaPlayerContent({bool pipMode = false}) {
     var boxFit = BoxFit.contain;
+    var alignment = Alignment.center;
+    var fill = Colors.black;
     double? aspectRatio;
     if (AppSettingsController.instance.scaleMode.value == 0) {
       boxFit = BoxFit.contain;
@@ -792,11 +794,32 @@ class LiveRoomPage extends GetView<LiveRoomController> {
       boxFit = BoxFit.contain;
       aspectRatio = 4 / 3;
     }
+    final isVertical = !pipMode && controller.isVertical.value;
+    final verticalMode = isVertical
+        ? AppSettingsController.instance.verticalDisplayMode.value
+        : 0;
+    if (verticalMode != 0) {
+      final width = controller.player.state.width;
+      final height = controller.player.state.height;
+      boxFit = BoxFit.contain;
+      aspectRatio =
+          width != null && height != null && height > 0 ? width / height : null;
+      if (verticalMode == 1) {
+        alignment = Alignment.centerLeft;
+      } else if (verticalMode == 2) {
+        alignment = Alignment.centerRight;
+      } else if (verticalMode == 3) {
+        alignment = Alignment.center;
+        fill = Colors.transparent;
+      }
+    }
     if (pipMode) {
       // The system PiP bounds use the decoded stream dimensions. Keep the
       // Flutter surface on the same ratio regardless of the user's normal
       // player scale preference.
       boxFit = BoxFit.contain;
+      alignment = Alignment.center;
+      fill = Colors.black;
       final width = controller.player.state.width ?? 0;
       final height = controller.player.state.height ?? 0;
       aspectRatio = width > 0 && height > 0 ? width / height : null;
@@ -806,6 +829,7 @@ class LiveRoomPage extends GetView<LiveRoomController> {
         const Positioned.fill(
           child: ColoredBox(color: Colors.black),
         ),
+        if (verticalMode == 3) _buildTripleScreenBackdrop(),
         Video(
           key: controller.globalPlayerKey,
           controller: controller.videoController,
@@ -817,6 +841,8 @@ class LiveRoomPage extends GetView<LiveRoomController> {
               pipMode ? null : (state) => playerControls(state, controller),
           aspectRatio: aspectRatio,
           fit: boxFit,
+          alignment: alignment,
+          fill: fill,
           // 自己实现
           wakelock: false,
         ),
@@ -833,6 +859,82 @@ class LiveRoomPage extends GetView<LiveRoomController> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildTripleScreenBackdrop() {
+    return Positioned.fill(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final vw = constraints.maxWidth;
+          final vh = constraints.maxHeight;
+          if (!vw.isFinite || !vh.isFinite || vw <= 0 || vh <= 0) {
+            return const SizedBox.shrink();
+          }
+          return ValueListenableBuilder<PlatformVideoController?>(
+            valueListenable: controller.videoController.notifier,
+            builder: (context, notifier, _) {
+              if (notifier == null) {
+                return const SizedBox.shrink();
+              }
+              return ValueListenableBuilder<int?>(
+                valueListenable: notifier.id,
+                builder: (context, id, _) {
+                  return ValueListenableBuilder<Rect?>(
+                    valueListenable: notifier.rect,
+                    builder: (context, rect, _) {
+                      if (id == null ||
+                          rect == null ||
+                          rect.width <= 1.0 ||
+                          rect.height <= 1.0 ||
+                          rect.height <= rect.width) {
+                        return const SizedBox.shrink();
+                      }
+                      final videoRatio = rect.width / rect.height;
+                      final viewportRatio = vw / vh;
+                      final renderHeight =
+                          viewportRatio >= videoRatio ? vh : vw / videoRatio;
+                      final renderWidth = renderHeight * videoRatio;
+                      if (renderWidth >= vw - 1.0) {
+                        return const SizedBox.shrink();
+                      }
+                      final centerLeft = (vw - renderWidth) / 2.0;
+                      final top = (vh - renderHeight) / 2.0;
+                      return ClipRect(
+                        child: Stack(
+                          clipBehavior: Clip.hardEdge,
+                          children: [
+                            Positioned(
+                              left: centerLeft - renderWidth,
+                              top: top,
+                              width: renderWidth,
+                              height: renderHeight,
+                              child: Texture(
+                                textureId: id,
+                                filterQuality: FilterQuality.low,
+                              ),
+                            ),
+                            Positioned(
+                              left: centerLeft + renderWidth,
+                              top: top,
+                              width: renderWidth,
+                              height: renderHeight,
+                              child: Texture(
+                                textureId: id,
+                                filterQuality: FilterQuality.low,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+              );
+            },
+          );
+        },
+      ),
     );
   }
 

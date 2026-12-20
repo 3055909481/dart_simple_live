@@ -484,11 +484,36 @@ mixin PlayerStateMixin on PlayerMixin {
     );
   }
 
+  String get verticalDisplayModeLabel {
+    switch (AppSettingsController.instance.verticalDisplayMode.value) {
+      case 1:
+        return "靠左";
+      case 2:
+        return "靠右";
+      case 3:
+        return "三屏";
+      default:
+        return "居中";
+    }
+  }
+
+  void setVerticalDisplayMode(int mode, {bool showTip = true}) {
+    AppSettingsController.instance.setVerticalDisplayMode(mode);
+    updateScaleMode();
+    if (showTip) {
+      showGestureTipText("竖屏画面：$verticalDisplayModeLabel");
+    }
+  }
+
   void updateScaleMode() {
     var boxFit = BoxFit.contain;
+    var alignment = Alignment.center;
+    var fill = Colors.black;
     double? aspectRatio;
-    if (player.state.width != null && player.state.height != null) {
-      aspectRatio = player.state.width! / player.state.height!;
+    final videoWidth = player.state.width;
+    final videoHeight = player.state.height;
+    if (videoWidth != null && videoHeight != null && videoHeight > 0) {
+      aspectRatio = videoWidth / videoHeight;
     }
 
     if (AppSettingsController.instance.scaleMode.value == 0) {
@@ -504,9 +529,32 @@ mixin PlayerStateMixin on PlayerMixin {
       boxFit = BoxFit.contain;
       aspectRatio = 4 / 3;
     }
+
+    if (isVertical.value) {
+      final verticalMode =
+          AppSettingsController.instance.verticalDisplayMode.value;
+      if (verticalMode != 0) {
+        boxFit = BoxFit.contain;
+        aspectRatio =
+            (videoWidth != null && videoHeight != null && videoHeight > 0)
+                ? videoWidth / videoHeight
+                : null;
+        if (verticalMode == 1) {
+          alignment = Alignment.centerLeft;
+        } else if (verticalMode == 2) {
+          alignment = Alignment.centerRight;
+        } else if (verticalMode == 3) {
+          alignment = Alignment.center;
+          fill = Colors.transparent;
+        }
+      }
+    }
+
     globalPlayerKey.currentState?.update(
       aspectRatio: aspectRatio,
       fit: boxFit,
+      alignment: alignment,
+      fill: fill,
     );
   }
 }
@@ -2699,8 +2747,12 @@ class PlayerController extends BaseController
         return;
       }
 
-      isVertical.value =
+      final nextVertical =
           (player.state.height ?? 9) > (player.state.width ?? 16);
+      if (isVertical.value != nextVertical) {
+        isVertical.value = nextVertical;
+        updateScaleMode();
+      }
       unawaited(refreshAutoPipOnVideoSize());
       unawaited(_syncAndroidExternalWindowLandscapeOrientation());
     });
@@ -2717,8 +2769,12 @@ class PlayerController extends BaseController
         return;
       }
 
-      isVertical.value =
+      final nextVertical =
           (player.state.height ?? 9) > (player.state.width ?? 16);
+      if (isVertical.value != nextVertical) {
+        isVertical.value = nextVertical;
+        updateScaleMode();
+      }
       unawaited(refreshAutoPipOnVideoSize());
       unawaited(_syncAndroidExternalWindowLandscapeOrientation());
     });

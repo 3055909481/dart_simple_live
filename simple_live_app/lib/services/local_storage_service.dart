@@ -7,6 +7,8 @@ class LocalStorageService extends GetxService {
 
   static const String kFirstRun = "FirstRun";
   static const String kPlayerScaleMode = "ScaleMode";
+  static const String kPlayerVerticalDisplayMode =
+      "PlayerVerticalDisplayMode";
   static const String kSiteSort = "SiteSort";
   static const String kHomeSort = "HomeSort";
 
