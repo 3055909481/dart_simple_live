@@ -947,6 +947,7 @@ void showFollowUser(LiveRoomController controller) {
     initialScrollOffset: currentIndex * 172.w,
   );
   final currentFocusNode = AppFocusNode();
+  final backFocusNode = AppFocusNode();
   WidgetsBinding.instance.addPostFrameCallback((_) {
     if (currentIndex > 0 && followScrollController.hasClients) {
       followScrollController.jumpTo(
@@ -1028,7 +1029,8 @@ void showFollowUser(LiveRoomController controller) {
         ),
       ],
     ),
-  ).then((value) {
+  ).whenComplete(() {
+    backFocusNode.dispose();
     followScrollController.dispose();
     currentFocusNode.dispose();
     for (final node in focusNodes.values) {

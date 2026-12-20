@@ -109,7 +109,7 @@ class HttpClient {
         options: Options(responseType: ResponseType.json, headers: header),
         cancelToken: cancel,
       );
-      return result.data?.toString() ?? "";
+      return result.data;
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.badResponse) {
         throw CoreError(
