@@ -422,7 +422,7 @@ class UpdateService extends GetxService {
               'echo [%date% %time%] Launcher started >> "$logPath"\r\n'
               'powershell.exe -NoProfile -NonInteractive -InputFormat None '
               '-ExecutionPolicy Bypass -WindowStyle Hidden '
-              '-File "$scriptPath" >> "$logPath" 2>&1\r\n';
+              '-File "$scriptPath"\r\n';
           await File(launcherPath).writeAsString(launcher, encoding: utf8);
           await Process.start(
             "cmd.exe",
@@ -737,8 +737,10 @@ $backup = Join-Path $env:TEMP 'simple_live_update_backup'
 $tempExtract = Join-Path $env:TEMP 'simple_live_update_extract'
 
 function Write-Log($msg) {
-  $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
-  Add-Content -Path $logFile -Value "[$ts] $msg" -Encoding UTF8
+  try {
+    $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    Add-Content -Path $logFile -Value "[$ts] $msg" -Encoding UTF8 -ErrorAction SilentlyContinue
+  } catch {}
 }
 
 function Show-ErrorBox($msg) {
