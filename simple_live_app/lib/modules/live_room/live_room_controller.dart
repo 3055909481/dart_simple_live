@@ -1684,7 +1684,9 @@ class LiveRoomController extends PlayerController
     _roomDisposed = true;
     playerViewReady.value = false;
     if (Platform.isAndroid) beginPlayerClose();
+    cancelPlayerErrorListener();
     clearTransientPlayerOverlays();
+    unawaited(SmartDialog.dismiss(status: SmartStatus.toast));
     disposeSystemVolumeListener();
     _loadGeneration += 1;
     _cancelListenExitTimer();
@@ -2451,6 +2453,9 @@ class LiveRoomController extends PlayerController
     bool fromError = false,
     String? error,
   }) async {
+    if (_roomDisposed || isClosed) {
+      return;
+    }
     if (playUrls.length - 1 != currentLineIndex) {
       await changePlayLine(currentLineIndex + 1);
       return;
@@ -2464,6 +2469,9 @@ class LiveRoomController extends PlayerController
         await setPlayer(refreshUrls: true);
       } catch (e, stackTrace) {
         Log.e("重签恢复失败：$e", stackTrace);
+        if (_roomDisposed || isClosed) {
+          return;
+        }
         _markPlaybackGivenUp(
             fromError: fromError, error: error ?? e.toString());
         await _tryAutoSwitchToNextLiveRoom(
@@ -2479,10 +2487,22 @@ class LiveRoomController extends PlayerController
   }
 
   void _markPlaybackGivenUp({bool fromError = false, String? error}) {
+    if (_roomDisposed || isClosed) {
+      return;
+    }
+    final wasLive = liveStatus.value;
     liveStatus.value = false;
+    if (hasCreatedPlayer && !isPlayerClosing) {
+      unawaited(player.stop().catchError((_) {}));
+    }
     if (fromError) {
       errorMsg.value = "播放失败";
-      SmartDialog.showToast("播放失败: ${error ?? ''}");
+      if (wasLive) {
+        SmartDialog.showToast(
+          "播放失败: ${error ?? ''}",
+          displayType: SmartToastType.onlyRefresh,
+        );
+      }
     }
   }
 
@@ -4673,6 +4693,9 @@ ${errorStackTrace ?? ""}''');
       );
     } catch (e, stackTrace) {
       Log.e("看门狗刷新失败: $e", stackTrace);
+      if (_roomDisposed || isClosed) {
+        return;
+      }
       SmartDialog.showToast("播放停滞，正在重新连接...");
       refreshRoom();
     } finally {

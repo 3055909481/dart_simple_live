@@ -2291,6 +2291,11 @@ class PlayerController extends BaseController
     _cancelStablePlaybackTimer();
   }
 
+  void cancelPlayerErrorListener() {
+    _errorSubscription?.cancel();
+    _errorSubscription = null;
+  }
+
   bool _isPlaybackOwnerCurrent(
     int loadGeneration,
     int mediaGeneration,
@@ -2661,6 +2666,9 @@ class PlayerController extends BaseController
       );
     }
     _errorSubscription = player.stream.error.listen((event) {
+      if (isPlayerClosing) {
+        return;
+      }
       if (PlayerErrorClassifier.isRecoverableAudioDiagnostic(event)) {
         final now = DateTime.now();
         if (_lastAudioDiagnosticTime == null ||

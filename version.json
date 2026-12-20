@@ -1,13 +1,13 @@
 {
-  "version": "1.0.42",
-  "tag": "v1.0.42",
-  "notes": "## v1.0.42 更新说明\n\n- 直播间新增竖屏画面布局切换按钮：支持居中（默认）、靠左、靠右、三屏画面四种模式，仅在竖屏直播间显示并生效\n- 播放设置抽屉与移动端底部设置弹窗同步支持切换竖屏画面布局并持久化保存\n- 三屏模式复用当前视频纹理在左右两侧无缝填充，横竖屏切换时自动同步对齐与背景",
+  "version": "1.0.43",
+  "tag": "v1.0.43",
+  "notes": "## v1.0.43 更新说明\n\n- 修复直播间关闭后仍持续弹出“播放失败”提示的问题：关房时同步取消播放器错误监听并立即清空 Toast 队列\n- 重试耗尽放弃播放后主动停止播放器拉流，仅在开播状态切换时以覆盖刷新模式提示一次，避免 HLS 失效分片重复刷屏\n- 补齐 `_playbackRetriesExhausted`、重签恢复与看门狗回调的关房守卫",
   "released": "2026-12-20",
   "assets": {
     "windows": {
-      "zip": "simple_live_app-1.0.42+10042-windows.zip",
-      "msix": "simple_live_app-1.0.42+10042-windows.msix"
+      "zip": "simple_live_app-1.0.43+10043-windows.zip",
+      "msix": "simple_live_app-1.0.43+10043-windows.msix"
     }
   },
-  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.42"
+  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.43"
 }
