@@ -703,7 +703,7 @@ class HuyaSite implements LiveSite {
           "do": "profileRoom",
           "roomid": roomId,
         },
-        header: {"user-agent": kDefaultUserAgent},
+        header: {"user-agent": kUserAgent},
       );
       if (result is Map && result["status"] == 200) {
         final data = result["data"];
