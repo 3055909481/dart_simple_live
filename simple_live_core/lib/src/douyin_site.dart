@@ -1636,24 +1636,24 @@ class DouyinSite implements LiveSite {
     if (targetId.isEmpty) {
       return false;
     }
-    LiveRoomDetail? resolvedDetail;
-    try {
-      final status = await _tryGetLiveStatus(targetId);
-      if (status != null) {
-        return status;
+    final status = await _tryGetLiveStatus(targetId);
+    if (status != null) {
+      return status;
+    }
+    // 仅对短 webRid 尝试一次 HTML 状态兜底，不再回退完整 getRoomDetail
+    // （避免重复请求 web/enter API 与 danmaku cookie 放大 444 风控）。
+    if (targetId.length <= 16) {
+      final htmlData = await _getRoomDataByHtml(targetId);
+      final state = htmlData["state"];
+      final roomStore = state is Map ? state["roomStore"] : null;
+      final roomInfo = roomStore is Map ? roomStore["roomInfo"] : null;
+      final room = roomInfo is Map ? roomInfo["room"] : null;
+      if (room is Map) {
+        return room["status"] == 2;
       }
-      resolvedDetail = await getRoomDetail(roomId: targetId);
-      return resolvedDetail.status;
-    } catch (e) {
-      if (e is CoreError && e.statusCode == 444) {
-        rethrow;
-      }
-      if (resolvedDetail != null) {
-        return resolvedDetail.status;
-      }
-      CoreLog.error(e);
       return false;
     }
+    return false;
   }
 
   @override
@@ -1662,21 +1662,31 @@ class DouyinSite implements LiveSite {
   }
 
   Future<bool?> _tryGetLiveStatus(String targetId) async {
-    final attempts = <Future<bool?> Function()>[];
     if (targetId.length <= 16) {
-      attempts.add(() => _getLiveStatusByWebRid(targetId));
-      attempts.add(() => _getLiveStatusByRoomId(targetId));
-    } else {
-      attempts.add(() => _getLiveStatusByRoomId(targetId));
-      attempts.add(() => _getLiveStatusByWebRid(targetId));
+      // webRid 不是 room_id，不再追加必败的 reflow/info 请求。
+      try {
+        return await _getLiveStatusByWebRid(targetId);
+      } catch (e) {
+        if (e is CoreError &&
+            (e.statusCode == 444 || e.statusCode == 429 || e.statusCode == 403)) {
+          rethrow;
+        }
+        CoreLog.error(e);
+        rethrow;
+      }
     }
+    final attempts = <Future<bool?> Function()>[
+      () => _getLiveStatusByRoomId(targetId),
+      () => _getLiveStatusByWebRid(targetId),
+    ];
 
     Object? lastError;
     for (var i = 0; i < attempts.length; i++) {
       try {
         return await attempts[i]();
       } catch (e) {
-        if (e is CoreError && e.statusCode == 444) {
+        if (e is CoreError &&
+            (e.statusCode == 444 || e.statusCode == 429 || e.statusCode == 403)) {
           rethrow;
         }
         lastError = e;
@@ -1688,6 +1698,7 @@ class DouyinSite implements LiveSite {
 
     if (lastError != null) {
       CoreLog.error(lastError);
+      throw lastError;
     }
     return null;
   }

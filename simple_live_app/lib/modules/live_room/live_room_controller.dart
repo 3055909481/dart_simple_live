@@ -1153,7 +1153,7 @@ class LiveRoomController extends PlayerController
     final refreshSiteId = site.id;
     final refreshRoomId = roomId;
     _onlineRefreshTimer =
-        Timer.periodic(const Duration(seconds: 10), (_) async {
+        Timer.periodic(const Duration(seconds: 30), (_) async {
       if (_onlineRefreshInFlight ||
           !_isCurrentLoad(refreshGeneration) ||
           site.id != refreshSiteId ||
@@ -4023,7 +4023,8 @@ class LiveRoomController extends PlayerController
               ),
               Expanded(
                 child: RefreshIndicator(
-                  onRefresh: FollowService.instance.loadData,
+                  onRefresh: () =>
+                      FollowService.instance.loadData(forceUpdateStatus: true),
                   child: ListView.builder(
                     key: const PageStorageKey<String>(
                       "liveRoomFollowUserSelection",
@@ -4051,7 +4052,8 @@ class LiveRoomController extends PlayerController
               child: Obx(
                 () => DesktopRefreshButton(
                   refreshing: FollowService.instance.updating.value,
-                  onPressed: FollowService.instance.loadData,
+                  onPressed: () =>
+                      FollowService.instance.loadData(forceUpdateStatus: true),
                 ),
               ),
             ),

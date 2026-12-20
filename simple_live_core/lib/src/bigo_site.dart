@@ -232,16 +232,13 @@ class BigoSite extends LiveSite {
 
   @override
   Future<bool> getLiveStatus({required String roomId}) async {
-    try {
-      final (data, _) = await _studioData(roomId);
-      if (data == null) return false;
-      return data['alive']?.toString() == '1' &&
-          data['needLogin'] != true &&
-          data['passRoom'] != true &&
-          data['isPaidShow']?.toString() != '1';
-    } catch (_) {
-      return false;
-    }
+    // 直接走无令牌接口（1 次 POST），避免离线房间 hls_src 为空时再打 3 次 sec.bigo.sg
+    final data = await _askStudioDirect(roomId);
+    if (data == null) return false;
+    return data['alive']?.toString() == '1' &&
+        data['needLogin'] != true &&
+        data['passRoom'] != true &&
+        data['isPaidShow']?.toString() != '1';
   }
 
   /// 查询直播间信息：优先无令牌方式（yt-dlp 方案，最稳），

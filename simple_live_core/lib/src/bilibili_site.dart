@@ -573,6 +573,13 @@ class BiliBiliSite implements LiveSite {
         queryParameters: params,
         header: await getHeader(),
       );
+      final code = asT<int?>(result is Map ? result["code"] : null) ?? 0;
+      if (code == -352 || code == -412) {
+        throw CoreError(
+          "B站批量查询触发风控($code)",
+          statusCode: code == -352 ? 412 : 412,
+        );
+      }
       final byRoomIds = result is Map
           ? (result["data"]?["by_room_ids"])
           : null;
@@ -595,6 +602,9 @@ class BiliBiliSite implements LiveSite {
       });
       return out;
     } catch (e) {
+      if (e is CoreError && (e.statusCode == 412 || e.statusCode == 429)) {
+        rethrow;
+      }
       return null;
     }
   }
@@ -708,28 +718,43 @@ class BiliBiliSite implements LiveSite {
   ///   "b_4": "buvid4",
   /// }
   /// ```
-  Future<Map> getBuvid() async {
-    try {
-      if (cookie.contains("buvid3")) {
-        return {
-          "b_3": RegExp(r"buvid3=([^;]+)").firstMatch(cookie)?.group(1) ?? "",
-          "b_4": RegExp(r"buvid4=([^;]+)").firstMatch(cookie)?.group(1) ?? "",
-        };
-      }
+  Future<Map>? _buvidInFlight;
 
-      var result = await HttpClient.instance.getJson(
-        "https://api.bilibili.com/x/frontend/finger/spi",
-        queryParameters: {},
-        header: {
-          "user-agent": kDefaultUserAgent,
-          "referer": kDefaultReferer,
-          "cookie": cookie,
-        },
-      );
-      return result["data"];
-    } catch (e) {
-      return {"b_3": "", "b_4": ""};
+  Future<Map> getBuvid() async {
+    if (cookie.contains("buvid3")) {
+      return {
+        "b_3": RegExp(r"buvid3=([^;]+)").firstMatch(cookie)?.group(1) ?? "",
+        "b_4": RegExp(r"buvid4=([^;]+)").firstMatch(cookie)?.group(1) ?? "",
+      };
     }
+    final inFlight = _buvidInFlight;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final future = () async {
+      try {
+        var result = await HttpClient.instance.getJson(
+          "https://api.bilibili.com/x/frontend/finger/spi",
+          queryParameters: {},
+          header: {
+            "user-agent": kDefaultUserAgent,
+            "referer": kDefaultReferer,
+            "cookie": cookie,
+          },
+        );
+        final data = result is Map ? result["data"] : null;
+        return data is Map ? data : {"b_3": "", "b_4": ""};
+      } catch (e) {
+        return {"b_3": "", "b_4": ""};
+      }
+    }();
+    _buvidInFlight = future;
+    future.whenComplete(() {
+      if (identical(_buvidInFlight, future)) {
+        _buvidInFlight = null;
+      }
+    });
+    return future;
   }
 
   static String kImgKey = '';

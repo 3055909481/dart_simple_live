@@ -548,7 +548,16 @@ class DouyuSite implements LiveSite {
     return LiveSearchRoomResult(hasMore: hasMore, items: items);
   }
 
+  static const Duration _roomInfoCacheTtl = Duration(seconds: 10);
+  static const int _maxRoomInfoCacheEntries = 128;
+  final Map<String, ({Map data, DateTime fetchedAt})> _roomInfoCache = {};
+
   Future<Map> _getRoomInfo(String roomId) async {
+    final cached = _roomInfoCache[roomId];
+    if (cached != null &&
+        DateTime.now().difference(cached.fetchedAt) < _roomInfoCacheTtl) {
+      return cached.data;
+    }
     var result = await HttpClient.instance.getJson(
       "https://www.douyu.com/betard/$roomId",
       queryParameters: {},
@@ -567,6 +576,11 @@ class DouyuSite implements LiveSite {
       // 关键字段缺失：斗鱼调整接口结构或房间异常时给语义化错误而非裸异常
       throw CoreError("斗鱼房间数据结构变更或房间不存在，请稍后重试");
     }
+    if (!_roomInfoCache.containsKey(roomId) &&
+        _roomInfoCache.length >= _maxRoomInfoCacheEntries) {
+      _roomInfoCache.remove(_roomInfoCache.keys.first);
+    }
+    _roomInfoCache[roomId] = (data: roomInfo, fetchedAt: DateTime.now());
     return roomInfo;
   }
 

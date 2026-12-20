@@ -763,6 +763,7 @@ class FollowUserService extends BasePageController<FollowUser> {
     required int successCount,
     required int failedCount,
     required int deferredCount,
+    bool compact = false,
   }) async {
     if (!scope.includeAllNormals) {
       return;
@@ -787,11 +788,13 @@ class FollowUserService extends BasePageController<FollowUser> {
       _refreshTaskTargetsStorageKey,
       jsonEncode(targetPayload),
     );
-    // Fix TV多开灰屏: 频繁写入导致localstorage膨胀，compact防止文件过大
-    try {
-      await LocalStorageService.instance.settingsBox.compact();
-    } catch (e) {
-      // compact失败不影响刷新，静默忽略
+    // 仅在暂停/完成时 compact，避免刷新期间高频磁盘压缩卡顿
+    if (compact) {
+      try {
+        await LocalStorageService.instance.settingsBox.compact();
+      } catch (e) {
+        // compact失败不影响刷新，静默忽略
+      }
     }
   }
 
@@ -1074,22 +1077,23 @@ class FollowUserService extends BasePageController<FollowUser> {
   }) async {
     final resolvedScope = scope ?? FollowRefreshScope.all(automatic: !force);
     final now = DateTime.now();
-    final lastStartedAt = _lastUpdateStatusStartedAt;
-    if (!force &&
-        lastStartedAt != null &&
-        now.difference(lastStartedAt) < updateStatusCooldown) {
-      Log.i("关注状态刷新过于频繁，已跳过本次网络刷新");
-      updating.value = false;
-      _resetRefreshProgress();
-      sortList();
-      return;
-    }
-
+    // 先判重进行中的同范围任务，避免冷却判断误清当前进度条
     if (updating.value &&
         refreshProgress.value.active &&
         refreshProgress.value.scopeKey == resolvedScope.scopeKey &&
         !refreshProgress.value.completed) {
       Log.i("同一刷新任务仍在进行，复用当前进度: ${resolvedScope.scopeKey}");
+      return;
+    }
+    final lastStartedAt = _lastUpdateStatusStartedAt;
+    if (!force &&
+        lastStartedAt != null &&
+        now.difference(lastStartedAt) < updateStatusCooldown) {
+      Log.i("关注状态刷新过于频繁，已跳过本次网络刷新");
+      if (!updating.value) {
+        _resetRefreshProgress();
+        sortList();
+      }
       return;
     }
 
@@ -1222,12 +1226,79 @@ class FollowUserService extends BasePageController<FollowUser> {
 
       updateProgress(active: true, done: false);
 
+      final pausedSiteIds = <String>{};
+
+      // B站免登录批量查询前置阶段（50 个/批），命中直接跳过逐房间请求
+      final biliItems = taskQueue
+          .where((e) => e.siteId == Constant.kBiliBili)
+          .toList(growable: false);
+      if (biliItems.isNotEmpty) {
+        final biliSite = Sites.allSites[Constant.kBiliBili]?.liveSite;
+        if (biliSite is BiliBiliSite) {
+          final matchedKeys = <String>{};
+          final batchDirty = <FollowUser>[];
+          for (var start = 0; start < biliItems.length; start += 50) {
+            if (generation != _updateGeneration) return;
+            final batch = biliItems.skip(start).take(50).toList();
+            try {
+              final r = await biliSite.batchGetLiveStatus(
+                batch.map((e) => e.roomId).toList(),
+              );
+              if (r == null) break;
+              for (final item in batch) {
+                final status = r[item.roomId];
+                if (status == null) continue;
+                item.liveStatus.value = status.isLive ? 2 : 1;
+                if (status.isLive &&
+                    status.title != null &&
+                    status.title!.isNotEmpty) {
+                  item.roomTitle = status.title!;
+                }
+                final key = _refreshTargetKey(item);
+                matchedKeys.add(key);
+                pendingKeys.remove(key);
+                batchDirty.add(item);
+                successCount++;
+                completed++;
+              }
+            } catch (e) {
+              Log.w("TV B站批量查询触发风控，跳过剩余批量请求: $e");
+              pausedSiteIds.add(Constant.kBiliBili);
+              break;
+            }
+          }
+          if (matchedKeys.isNotEmpty) {
+            taskQueue.removeWhere(
+              (item) => matchedKeys.contains(_refreshTargetKey(item)),
+            );
+            await DBService.instance.addFollows(batchDirty);
+            updateProgress(active: true, done: false);
+          }
+        }
+      }
+
       Future<void> worker(int workerIndex) async {
         while (taskQueue.isNotEmpty) {
-          if (generation != _updateGeneration || pausedForResume) {
+          if (generation != _updateGeneration) {
             return;
           }
-          final item = taskQueue.removeFirst();
+          FollowUser? item;
+          final skipped = <FollowUser>[];
+          while (taskQueue.isNotEmpty) {
+            final candidate = taskQueue.removeFirst();
+            if (pausedSiteIds.contains(candidate.siteId)) {
+              skipped.add(candidate);
+            } else {
+              item = candidate;
+              break;
+            }
+          }
+          for (final s in skipped) {
+            taskQueue.addLast(s);
+          }
+          if (item == null) {
+            return;
+          }
           final result = await _updateLiveStatus(
             item,
             generation: generation,
@@ -1258,6 +1329,8 @@ class FollowUserService extends BasePageController<FollowUser> {
               break;
           }
           if (result.pauseRemaining) {
+            // 仅暂停触发限流的平台，其他平台继续刷新
+            pausedSiteIds.add(item.siteId);
             pausedForResume = true;
             deferredCount =
                 filteredTargets.deferredTargets.length + pendingKeys.length;
@@ -1267,7 +1340,7 @@ class FollowUserService extends BasePageController<FollowUser> {
                 now: DateTime.now(),
                 last: _lastPersistAt,
                 interval: persistInterval,
-                force: pausedForResume,
+                force: result.pauseRemaining,
               )) {
             _lastPersistAt = DateTime.now();
             unawaited(
@@ -1279,6 +1352,7 @@ class FollowUserService extends BasePageController<FollowUser> {
                 successCount: successCount,
                 failedCount: failedCount,
                 deferredCount: deferredCount,
+                compact: result.pauseRemaining,
               ),
             );
           }
@@ -1692,9 +1766,15 @@ class FollowUserService extends BasePageController<FollowUser> {
   }
 
   bool _isDouyinLimited(FollowUser item, Object error) {
-    return item.siteId == Constant.kDouyin &&
-        error is CoreError &&
-        error.statusCode == 444;
+    if (error is! CoreError) return false;
+    final code = error.statusCode;
+    if (item.siteId == Constant.kDouyin) {
+      return code == 444 || code == 429;
+    }
+    if (item.siteId == Constant.kBiliBili) {
+      return code == 412 || code == 429;
+    }
+    return code == 429 || code == 403;
   }
 
   void _handleDouyinLimited() {

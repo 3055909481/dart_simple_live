@@ -688,16 +688,59 @@ class HuyaSite implements LiveSite {
     return LiveSearchAnchorResult(hasMore: hasMore, items: items);
   }
 
+  static const Duration _roomInfoCacheTtl = Duration(seconds: 10);
+  static const int _maxRoomInfoCacheEntries = 128;
+  final Map<String, ({Map data, DateTime fetchedAt})> _roomInfoCache = {};
+
   @override
   Future<bool> getLiveStatus({required String roomId}) async {
-    var roomInfo = await _getRoomInfo(roomId);
-    return roomInfo["roomInfo"]["eLiveStatus"] == 2;
+    // 优先使用虎牙轻量 JSON 接口，避免下载并正则解析整页手机端 SSR HTML。
+    try {
+      final result = await HttpClient.instance.getJson(
+        "https://mp.huya.com/cache.php",
+        queryParameters: {
+          "m": "Live",
+          "do": "profileRoom",
+          "roomid": roomId,
+        },
+        header: {"user-agent": kDefaultUserAgent},
+      );
+      if (result is Map && result["status"] == 200) {
+        final data = result["data"];
+        if (data is Map) {
+          final liveStatus = data["liveStatus"]?.toString().toUpperCase();
+          if (liveStatus == "ON") return true;
+          if (liveStatus == "OFF" || liveStatus == "REPLAY") return false;
+        }
+      }
+    } catch (e) {
+      if (e is CoreError && (e.statusCode == 429 || e.statusCode == 403)) {
+        rethrow;
+      }
+    }
+    var roomInfo = await _getRoomInfoCached(roomId);
+    return roomInfo["roomInfo"]?["eLiveStatus"] == 2;
+  }
+
+  Future<Map> _getRoomInfoCached(String roomId) async {
+    final cached = _roomInfoCache[roomId];
+    if (cached != null &&
+        DateTime.now().difference(cached.fetchedAt) < _roomInfoCacheTtl) {
+      return cached.data;
+    }
+    final info = await _getRoomInfo(roomId);
+    if (!_roomInfoCache.containsKey(roomId) &&
+        _roomInfoCache.length >= _maxRoomInfoCacheEntries) {
+      _roomInfoCache.remove(_roomInfoCache.keys.first);
+    }
+    _roomInfoCache[roomId] = (data: info, fetchedAt: DateTime.now());
+    return info;
   }
 
   @override
   Future<LiveTimeInfo?> getLiveTimeInfo({required String roomId}) async {
     try {
-      var roomInfo = await _getRoomInfo(roomId);
+      var roomInfo = await _getRoomInfoCached(roomId);
       final ri = roomInfo["roomInfo"];
       if (ri is! Map) return null;
       final liveInfo = ri["tLiveInfo"];

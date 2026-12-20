@@ -750,7 +750,10 @@ class StripchatSite implements LiveSite {
   ) async {
     if (roomIds.isEmpty) return const {};
     try {
-      final wanted = roomIds.map((e) => e.toLowerCase()).toSet();
+      final lowerToOriginal = <String, String>{
+        for (final id in roomIds) id.toLowerCase(): id,
+      };
+      final wanted = lowerToOriginal.keys.toSet();
       final out = <String, LiveBatchStatus>{};
       // 公开列表每页 80，取前 3 页覆盖面尽量大
       for (int page = 0; page < 3; page++) {
@@ -763,16 +766,22 @@ class StripchatSite implements LiveSite {
         for (final item in models) {
           if (item is! Map) continue;
           final username = item["username"]?.toString() ?? "";
-          if (username.isEmpty || !wanted.contains(username.toLowerCase())) {
+          final lower = username.toLowerCase();
+          if (username.isEmpty || !wanted.contains(lower)) {
             continue;
           }
-          out[username] = LiveBatchStatus(
+          final status = LiveBatchStatus(
             isLive: _parseIsLive(item["isLive"] ?? item["isOnline"]),
             title: item["topic"]?.toString(),
             online: int.tryParse("${item["viewersCount"] ?? item["viewers"] ?? 0}"),
           );
+          out[username] = status;
+          final originalKey = lowerToOriginal[lower];
+          if (originalKey != null && originalKey != username) {
+            out[originalKey] = status;
+          }
         }
-        if (out.length >= wanted.length) break;
+        if (wanted.every((k) => out.containsKey(lowerToOriginal[k]))) break;
       }
       return out;
     } catch (_) {
@@ -782,27 +791,20 @@ class StripchatSite implements LiveSite {
 
   @override
   Future<bool> getLiveStatus({required String roomId}) async {
-    // 不能依赖列表查找：冷门房间（如 perfectt33n）不在公开列表前几页，
-    // 会被误判为未开播。直接请求房间页 SSR 状态，与详情页同源。
-    try {
-      final html = await _getText("/$roomId");
-      final state = _extractPreloadedState(html);
-      if (state != null) {
-        final viewCam = state["viewCam"];
-        if (viewCam is Map && viewCam["isModelNotFounded"] != true) {
-          final model = viewCam["model"];
-          final modelMap = model is Map ? model : <dynamic, dynamic>{};
-          return _resolveIsLiveFromState(state, viewCam, modelMap);
-        }
-      }
-    } catch (_) {
-      // 页面请求失败时回退列表查找
-    }
-    final model = await _findModelInList(roomId);
-    if (model == null) {
+    // 直接请求房间页 SSR 状态，与详情页同源；
+    // 不再回退 _findModelInList（4 标签 × 5 页 = 20 次请求风暴）。
+    final html = await _getText("/$roomId");
+    final state = _extractPreloadedState(html);
+    if (state == null) {
       return false;
     }
-    return _parseIsLive(model["isLive"]) || _parseIsLive(model["isOnline"]);
+    final viewCam = state["viewCam"];
+    if (viewCam is! Map || viewCam["isModelNotFounded"] == true) {
+      return false;
+    }
+    final model = viewCam["model"];
+    final modelMap = model is Map ? model : <dynamic, dynamic>{};
+    return _resolveIsLiveFromState(state, viewCam, modelMap);
   }
 
   @override

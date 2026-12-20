@@ -735,8 +735,52 @@ class KuaishouSite extends LiveSite {
 
   @override
   Future<bool> getLiveStatus({required String roomId}) async {
-    final detail = await getRoomDetail(roomId: roomId);
-    return detail.status;
+    // 轻量状态查询：复用会话级 Cookie/DID，仅拉取一次 HTML 解析 __INITIAL_STATE__，
+    // 不再调用完整 getRoomDetail（避免 3 遍 HTML + websocketinfo + misc2 POST）。
+    final url = "https://live.kuaishou.com/u/$roomId";
+    await _ensureSessionCookie(url);
+    final resultText = await HttpClient.instance.getText(
+      url,
+      queryParameters: const {},
+      header: _currentCookieHeader().isNotEmpty ? _headersWithCookie : _headers,
+    );
+    final parsed = _parseLiveStatusFromHtml(resultText);
+    if (parsed != null) {
+      return parsed;
+    }
+    throw StateError("快手直播间状态暂时不可用");
+  }
+
+  bool? _parseLiveStatusFromHtml(String resultText) {
+    final text = RegExp(
+      r"window\.__INITIAL_STATE__=(.*?);",
+      multiLine: false,
+    ).firstMatch(resultText)?.group(1);
+    if (text == null) {
+      return null;
+    }
+    final jsonObj = jsonDecode(text.replaceAll("undefined", "null"));
+    if (jsonObj is! Map || jsonObj["liveroom"] is! Map) {
+      return null;
+    }
+    final playList = (jsonObj["liveroom"] as Map)["playList"];
+    if (playList is! List || playList.isEmpty) {
+      return false;
+    }
+    final first = playList.first;
+    if (first is! Map) {
+      return false;
+    }
+    final isLiving = first["isLiving"];
+    if (isLiving is bool) {
+      return isLiving;
+    }
+    final liveStream = first["liveStream"];
+    if (liveStream is Map) {
+      final playUrls = liveStream["playUrls"];
+      return playUrls is List && playUrls.isNotEmpty;
+    }
+    return false;
   }
 
   // ==================== 清晰度 ====================
@@ -780,6 +824,35 @@ class KuaishouSite extends LiveSite {
   }
 
   // ==================== Cookie 管理 ====================
+
+  static const Duration _sessionCookieTtl = Duration(minutes: 30);
+  DateTime? _cookieFetchedAt;
+  Future<void>? _cookieInitInFlight;
+
+  Future<void> _ensureSessionCookie(String url) {
+    final fetchedAt = _cookieFetchedAt;
+    if (fetchedAt != null &&
+        _currentCookieHeader().isNotEmpty &&
+        DateTime.now().difference(fetchedAt) < _sessionCookieTtl) {
+      return Future.value();
+    }
+    final inFlight = _cookieInitInFlight;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final future = () async {
+      await _getCookie(url);
+      await _registerDid();
+      _cookieFetchedAt = DateTime.now();
+    }();
+    _cookieInitInFlight = future;
+    future.whenComplete(() {
+      if (identical(_cookieInitInFlight, future)) {
+        _cookieInitInFlight = null;
+      }
+    });
+    return future;
+  }
 
   Future<void> _getCookie(String url) async {
     final dio = Dio(

@@ -229,8 +229,8 @@ class FollowService extends GetxService {
     }
   }
 
-  /// 获取关注刷新并发数。
-  /// 0 = 自动，自动最多 4；手动 1-8 直接生效。
+  /// 获取关注刷新全局并发上限。
+  /// 0 = 自动（各平台独立限流，全局放宽至 8 以免多平台相互拖慢）；手动 1-8 直接生效。
   int getOptimalConcurrency({
     int? totalCount,
   }) {
@@ -243,15 +243,7 @@ class FollowService extends GetxService {
     if (manual > 0) {
       return manual.clamp(1, count).toInt();
     }
-    var concurrency = 2;
-    if (count <= 50) {
-      concurrency = count < 2 ? count : 2;
-    } else if (count <= 200) {
-      concurrency = 3;
-    } else {
-      concurrency = 4;
-    }
-    return concurrency.clamp(1, count).toInt();
+    return count < 8 ? count : 8;
   }
 
   String _getConcurrencyMode() {
@@ -261,8 +253,7 @@ class FollowService extends GetxService {
   }
 
   /// 单个平台的 worker 数。
-  /// 抖音风控敏感，限制为最多 2 并发；其他平台可用满总线程数。
-  /// 实际瞬时并发仍由全局 semaphore 按总线程数兜底。
+  /// 各平台域名独立，按平台风险等级限制单平台并发，避免触发风控。
   int _concurrencyForSite(String siteId, int totalConcurrency) {
     if (siteId == Constant.kDouyin) {
       final manual =
@@ -272,7 +263,10 @@ class FollowService extends GetxService {
       }
       return totalConcurrency.clamp(1, 2).toInt();
     }
-    return totalConcurrency < 1 ? 1 : totalConcurrency;
+    if (siteId == Constant.kKuaishou || siteId == Constant.kStripchat) {
+      return totalConcurrency.clamp(1, 2).toInt();
+    }
+    return totalConcurrency.clamp(1, 3).toInt();
   }
 
   /// 按平台交错排列，避免单一平台阻塞
@@ -401,29 +395,56 @@ class FollowService extends GetxService {
     }
 
     var appliedCount = 0;
+    final dirtyItems = <FollowUser>[];
+    final batchTasks = <Future<void>>[];
+
     for (final entry in bySite.entries) {
-      if (generation != _updateGeneration) return;
       final siteId = entry.key;
       final items = entry.value;
-      Map<String, LiveBatchStatus>? result;
+      if (siteId != Constant.kBiliBili &&
+          (siteId != Constant.kStripchat || items.length < 5)) {
+        continue;
+      }
+      batchTasks.add(() async {
+        if (generation != _updateGeneration) return;
+        Map<String, LiveBatchStatus>? result;
 
-      if (siteId == Constant.kBiliBili) {
-        final site = Sites.allSites[siteId]?.liveSite;
-        if (site is BiliBiliSite) {
-          // 每批 50 个，避免 URL 过长
-          for (int start = 0; start < items.length; start += 50) {
-            final batch = items.skip(start).take(50).toList();
-            final r = await site.batchGetLiveStatus(
-              batch.map((e) => e.roomId).toList(),
-            );
-            if (r == null) break;
-            result ??= {};
-            result.addAll(r);
+        if (siteId == Constant.kBiliBili) {
+          final site = Sites.allSites[siteId]?.liveSite;
+          if (site is BiliBiliSite) {
+            final chunks = <List<FollowUser>>[];
+            for (int start = 0; start < items.length; start += 50) {
+              chunks.add(items.skip(start).take(50).toList());
+            }
+            // 每批 50 个，最多 2 批并发
+            for (int i = 0; i < chunks.length; i += 2) {
+              if (generation != _updateGeneration) return;
+              final group = chunks.skip(i).take(2).toList();
+              try {
+                final responses = await Future.wait(
+                  group.map(
+                    (batch) => site.batchGetLiveStatus(
+                      batch.map((e) => e.roomId).toList(),
+                    ),
+                  ),
+                );
+                var abort = false;
+                for (final r in responses) {
+                  if (r == null) {
+                    abort = true;
+                    continue;
+                  }
+                  result ??= {};
+                  result.addAll(r);
+                }
+                if (abort) break;
+              } catch (e) {
+                Log.w("B站批量查询触发风控，跳过剩余批量请求: $e");
+                break;
+              }
+            }
           }
-        }
-      } else if (siteId == Constant.kStripchat) {
-        // Stripchat 批量要翻列表页，房间太少时逐个查更快
-        if (items.length >= 5) {
+        } else if (siteId == Constant.kStripchat) {
           final site = Sites.allSites[siteId]?.liveSite;
           if (site is StripchatSite) {
             result = await site.batchGetLiveStatus(
@@ -431,27 +452,54 @@ class FollowService extends GetxService {
             );
           }
         }
-      }
 
-      if (result == null || result.isEmpty) continue;
-      for (final item in items) {
-        // B站需匹配 roomId；Stripchat roomId 即用户名
-        final status = result[item.roomId];
-        if (status == null) continue;
-        item.liveStatus.value = status.isLive ? 2 : 1;
-        if (status.isLive) {
-          item.consecutiveOffline = 0;
-          item.invalidStrike = 0;
-          if (status.title != null && status.title!.isNotEmpty) {
-            item.roomTitle = status.title!;
-          }
-        } else {
-          item.consecutiveOffline += 1;
+        if (generation != _updateGeneration || result == null || result.isEmpty) {
+          return;
         }
-        item.lastCheckedAt = DateTime.now();
-        pendingKeys.remove(_refreshTargetKey(item));
-        appliedCount++;
-      }
+        final now = DateTime.now();
+        for (final item in items) {
+          final status =
+              result[item.roomId] ?? result[item.roomId.toLowerCase()];
+          if (status == null) continue;
+          final previousStatus = item.liveStatus.value;
+          final notifyReady = _liveNotifyReadyIds.contains(item.id);
+          item.liveStatus.value = status.isLive ? 2 : 1;
+          if (status.isLive) {
+            item.consecutiveOffline = 0;
+            item.invalidStrike = 0;
+            if (status.title != null && status.title!.isNotEmpty) {
+              item.roomTitle = status.title!;
+            }
+            if (status.cover != null && status.cover!.isNotEmpty) {
+              item.roomCover = status.cover!;
+              item.previewUpdatedAt = now;
+            }
+            if (item.isSpecialFollow &&
+                notifyReady &&
+                previousStatus != 2 &&
+                !_liveNotifySentIds.contains(item.id)) {
+              _liveNotifySentIds.add(item.id);
+              unawaited(LiveNotificationService.showLiveStart(item));
+            }
+          } else {
+            item.consecutiveOffline += 1;
+            item.liveStartTime = null;
+            _liveNotifySentIds.remove(item.id);
+          }
+          _liveNotifyReadyIds.add(item.id);
+          item.lastCheckedAt = now;
+          dirtyItems.add(item);
+          pendingKeys.remove(_refreshTargetKey(item));
+          appliedCount++;
+        }
+      }());
+    }
+
+    if (batchTasks.isNotEmpty) {
+      await Future.wait(batchTasks);
+    }
+    if (dirtyItems.isNotEmpty) {
+      await DBService.instance.addFollows(dirtyItems);
     }
     if (appliedCount > 0) {
       onApplied(appliedCount);
@@ -525,7 +573,9 @@ class FollowService extends GetxService {
       }
       var site = Sites.allSites[item.siteId]!;
       // 手动/自动关注刷新统一走状态优先，不在主链路同步补详情。
-      var isLiving = await site.liveSite.getLiveStatus(roomId: item.roomId);
+      var isLiving = await site.liveSite
+          .getLiveStatus(roomId: item.roomId)
+          .timeout(const Duration(seconds: 10));
       if (generation != null && generation != _updateGeneration) {
         return const _FollowRefreshItemResult(
             _FollowRefreshItemOutcome.deferred);
@@ -569,21 +619,7 @@ class FollowService extends GetxService {
           }
         } catch (_) {}
       }
-      if (item.siteId == Constant.kDouyin) {
-        await _reconcileDouyinFollowIdentity(
-          item,
-          site.liveSite,
-          isLiving: isLiving,
-          generation: generation,
-        );
-      } else if (item.liveStatus.value == 2) {
-        final detail = await site.liveSite.getRoomDetail(roomId: item.roomId);
-        if (generation != null && generation != _updateGeneration) {
-          return const _FollowRefreshItemResult(
-              _FollowRefreshItemOutcome.deferred);
-        }
-        item.liveStartTime = detail.showTime;
-      } else {
+      if (item.liveStatus.value != 2) {
         item.liveStartTime = null;
         _liveNotifySentIds.remove(item.id);
       }
@@ -603,17 +639,15 @@ class FollowService extends GetxService {
             _FollowRefreshItemOutcome.deferred);
       }
       var limited = false;
-      if (_isDouyinLimited(item, e)) {
+      if (_isSiteRateLimited(item.siteId, e)) {
         limited = true;
-        if (douyinLimiter != null) {
-          douyinLimiter.onLimited();
+        if (item.siteId == Constant.kDouyin) {
+          douyinLimiter?.onLimited();
           _handleDouyinLimited(
             pauseRemainingOnLimited: pauseRemainingOnLimited,
           );
         } else {
-          _handleDouyinLimited(
-            pauseRemainingOnLimited: pauseRemainingOnLimited,
-          );
+          Log.w("${item.siteId} 访问受限，已自动暂停本平台剩余任务并退避: $e");
         }
       }
       Log.logPrint(e);
@@ -631,10 +665,8 @@ class FollowService extends GetxService {
           limited: true,
         );
       }
-      item.liveStatus.value = 0;
-      item.liveStartTime = null;
-      // 非风控失败累计失效次数（房间不存在/账号注销等）
-      if (!limited) {
+      // 瞬时网络错误/超时保留上一次已知状态，避免把正在开播的主播误置为未知。
+      if (e is CoreError && e.statusCode == 404) {
         item.invalidStrike += 1;
       }
       return _FollowRefreshItemResult(
@@ -702,10 +734,20 @@ class FollowService extends GetxService {
     }
   }
 
+  bool _isSiteRateLimited(String siteId, Object error) {
+    if (error is! CoreError) return false;
+    final code = error.statusCode;
+    if (siteId == Constant.kDouyin) {
+      return code == 444 || code == 429;
+    }
+    if (siteId == Constant.kBiliBili) {
+      return code == 412 || code == 429;
+    }
+    return code == 429 || code == 403;
+  }
+
   bool _isDouyinLimited(FollowUser item, Object error) {
-    return item.siteId == Constant.kDouyin &&
-        error is CoreError &&
-        error.statusCode == 444;
+    return item.siteId == Constant.kDouyin && _isSiteRateLimited(item.siteId, error);
   }
 
   void _handleDouyinLimited({required bool pauseRemainingOnLimited}) {
@@ -821,6 +863,9 @@ class FollowService extends GetxService {
     }
   }
 
+  DateTime? _lastPersistRefreshTaskAt;
+  static const Duration _persistRefreshTaskInterval = Duration(seconds: 3);
+
   Future<void> _persistRefreshTask({
     required FollowRefreshScope scope,
     required int total,
@@ -829,6 +874,7 @@ class FollowService extends GetxService {
     required int successCount,
     required int failedCount,
     required int deferredCount,
+    bool compact = false,
   }) async {
     if (!scope.includeAllNormals) {
       return;
@@ -853,13 +899,14 @@ class FollowService extends GetxService {
       _refreshTaskTargetsStorageKey,
       jsonEncode(targetPayload),
     );
-    // Fix Windows crash on exit: 频繁写入导致localstorage.hive膨胀到2GB，
-    // 应用退出时写入LastLiveRoom触发STATUS_STACK_BUFFER_OVERRUN(0xC0000409)
-    // 每次persist后尝试compact，失败则忽略，不阻塞刷新流程
-    try {
-      await LocalStorageService.instance.settingsBox.compact();
-    } catch (e) {
-      // compact失败不影响刷新，静默忽略
+    _lastPersistRefreshTaskAt = DateTime.now();
+    // 仅在整轮刷新结束/暂停时执行 compact，避免刷新期间并发压缩卡顿。
+    if (compact) {
+      try {
+        await LocalStorageService.instance.settingsBox.compact();
+      } catch (e) {
+        // compact失败不影响刷新，静默忽略
+      }
     }
   }
 
@@ -1005,6 +1052,7 @@ class FollowService extends GetxService {
     Future<void> worker(
       Queue<FollowUser> queue, {
       required bool isDouyinQueue,
+      DouyinFollowRefreshLimiter? douyinLimiter,
     }) async {
       while (queue.isNotEmpty) {
         if (generation != _updateGeneration) {
@@ -1012,8 +1060,16 @@ class FollowService extends GetxService {
         }
         final item = queue.removeFirst();
         try {
+          if (isDouyinQueue && douyinLimiter != null) {
+            await douyinLimiter.beforeRequest(0);
+          }
           final site = Sites.allSites[item.siteId]!;
-          final detail = await site.liveSite.getRoomDetail(roomId: item.roomId);
+          final detail = await site.liveSite
+              .getRoomDetail(roomId: item.roomId)
+              .timeout(const Duration(seconds: 12));
+          if (isDouyinQueue && douyinLimiter != null) {
+            douyinLimiter.onSuccess();
+          }
           if (generation != _updateGeneration) {
             return;
           }
@@ -1090,11 +1146,18 @@ class FollowService extends GetxService {
         }
         final queue = Queue<FollowUser>.from(group);
         final isDouyinQueue = group.first.siteId == Constant.kDouyin;
+        final douyinLimiter = isDouyinQueue
+            ? DouyinFollowRefreshLimiter.forTargetCount(group.length)
+            : null;
         final workerCount =
             isDouyinQueue ? 1 : group.length.clamp(1, 2).toInt();
         final workers = <Future<void>>[];
         for (var i = 0; i < workerCount; i++) {
-          workers.add(worker(queue, isDouyinQueue: isDouyinQueue));
+          workers.add(worker(
+            queue,
+            isDouyinQueue: isDouyinQueue,
+            douyinLimiter: douyinLimiter,
+          ));
         }
         await Future.wait(workers);
         if (generation != _updateGeneration) {
@@ -1168,21 +1231,23 @@ class FollowService extends GetxService {
     required FollowRefreshScope scope,
   }) async {
     final now = DateTime.now();
-    final lastStartedAt = _lastUpdateStatusStartedAt;
-    if (!force &&
-        lastStartedAt != null &&
-        now.difference(lastStartedAt) < updateStatusCooldown) {
-      Log.logPrint("关注状态刷新仍在冷却中，跳过本次自动刷新");
-      updating.value = false;
-      _resetRefreshProgress();
-      filterData();
-      return;
-    }
+    // 先判重进行中的同范围任务，避免冷却判断误清当前进度条。
     if (updating.value &&
         refreshProgress.value.active &&
         refreshProgress.value.scopeKey == scope.scopeKey &&
         !refreshProgress.value.completed) {
       Log.logPrint("同一刷新任务仍在进行，复用当前进度: ${scope.scopeKey}");
+      return;
+    }
+    final lastStartedAt = _lastUpdateStatusStartedAt;
+    if (!force &&
+        lastStartedAt != null &&
+        now.difference(lastStartedAt) < updateStatusCooldown) {
+      Log.logPrint("关注状态刷新仍在冷却中，跳过本次自动刷新");
+      if (!updating.value) {
+        _resetRefreshProgress();
+        filterData();
+      }
       return;
     }
     _lastUpdateStatusStartedAt = now;
@@ -1320,6 +1385,18 @@ class FollowService extends GetxService {
       final semaphore = _FollowRefreshSemaphore(concurrency);
       final sitePaused = <String, bool>{};
       final siteResumeAttempt = <String, int>{};
+      final dirtyFollows = <FollowUser>[];
+
+      Future<void> flushDirtyFollows() async {
+        if (dirtyFollows.isEmpty) return;
+        final batch = List<FollowUser>.from(dirtyFollows);
+        dirtyFollows.clear();
+        try {
+          await DBService.instance.addFollows(batch);
+        } catch (e) {
+          Log.logPrint(e);
+        }
+      }
 
       Future<void> runSiteGroup(
         String siteId,
@@ -1368,6 +1445,7 @@ class FollowService extends GetxService {
                 case _FollowRefreshItemOutcome.success:
                   successCount++;
                   completed++;
+                  dirtyFollows.add(item);
                   break;
                 case _FollowRefreshItemOutcome.failed:
                   failedCount++;
@@ -1380,13 +1458,23 @@ class FollowService extends GetxService {
                   completed++;
                   break;
               }
+              if (dirtyFollows.length >= 20) {
+                unawaited(flushDirtyFollows());
+              }
               if (result.pauseRemaining) {
                 // 只暂停本平台队列，其他平台 worker 不受影响。
                 sitePaused[siteId] = true;
                 deferredCount =
                     filteredTargets.deferredTargets.length + pendingKeys.length;
               }
-              if (scope.includeAllNormals && !isHugeTask) {
+              final lastPersist = _lastPersistRefreshTaskAt;
+              final shouldPersist = scope.includeAllNormals &&
+                  (result.pauseRemaining ||
+                      pendingKeys.isEmpty ||
+                      lastPersist == null ||
+                      DateTime.now().difference(lastPersist) >=
+                          _persistRefreshTaskInterval);
+              if (shouldPersist) {
                 unawaited(
                   _persistRefreshTask(
                     scope: scope,
@@ -1396,6 +1484,7 @@ class FollowService extends GetxService {
                     successCount: successCount,
                     failedCount: failedCount,
                     deferredCount: deferredCount,
+                    compact: result.pauseRemaining || pendingKeys.isEmpty,
                   ),
                 );
               }
@@ -1454,9 +1543,14 @@ class FollowService extends GetxService {
         if (generation != _updateGeneration) {
           return;
         }
-        // 找出本轮被限流暂停、且仍有剩余任务的平台。
+        // 找出本轮被限流暂停、且 pendingKeys 中仍有剩余任务的平台。
+        // 检查 pendingKeys 而非 siteQueues，避免最后一个触发 444 的房间被漏掉。
+        final pendingSiteIds = pendingKeys
+            .map((k) => targetByKey[k]?.siteId)
+            .whereType<String>()
+            .toSet();
         final pausedSites = sitePaused.entries
-            .where((e) => e.value && (siteQueues[e.key] ?? const []).isNotEmpty)
+            .where((e) => e.value && pendingSiteIds.contains(e.key))
             .map((e) => e.key)
             .toList();
         if (pausedSites.isEmpty || !scope.includeAllNormals) {
@@ -1468,7 +1562,7 @@ class FollowService extends GetxService {
         var maxDelay = Duration.zero;
         for (final siteId in pausedSites) {
           final attempt = (siteResumeAttempt[siteId] ?? 0) + 1;
-          if (attempt >= kDouyinLimitedAutoResumeMaxAttempts) continue;
+          if (attempt > kDouyinLimitedAutoResumeMaxAttempts) continue;
           siteResumeAttempt[siteId] = attempt;
           final delay = _douyinLimitedAutoResumeDelay(attempt);
           if (delay > maxDelay) maxDelay = delay;
@@ -1491,6 +1585,7 @@ class FollowService extends GetxService {
       if (generation != _updateGeneration) {
         return;
       }
+      await flushDirtyFollows();
       if (douyinLimiter != null) {
         final summary = douyinLimiter.finish(douyinTargetCount);
         Log.logPrint(

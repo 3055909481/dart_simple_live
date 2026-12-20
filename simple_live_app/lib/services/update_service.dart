@@ -403,6 +403,8 @@ class UpdateService extends GetxService {
         downloadStatus.value = "正在启动更新脚本...";
         final scriptPath = p.join(tempDir.path, "simple_live_update.ps1");
         final logPath = p.join(tempDir.path, "simple_live_update.log");
+        final launcherPath =
+            p.join(tempDir.path, "simple_live_update_launcher.cmd");
         final script = _buildWindowsUpdateScript(
           zipPath: savePath,
           appDir: appDir,
@@ -413,30 +415,40 @@ class UpdateService extends GetxService {
         await File(scriptPath).writeAsString('\uFEFF$script', encoding: utf8);
 
         if (writable) {
+          // Use a .cmd launcher + `cmd /c start /min` so the updater survives
+          // the Flutter GUI process exiting (detached powershell.exe alone can
+          // terminate before executing the script under Windows GUI subsystems).
+          final launcher = '@echo off\r\n'
+              'echo [%date% %time%] Launcher started >> "$logPath"\r\n'
+              'powershell.exe -NoProfile -NonInteractive -InputFormat None '
+              '-ExecutionPolicy Bypass -WindowStyle Hidden '
+              '-File "$scriptPath" >> "$logPath" 2>&1\r\n';
+          await File(launcherPath).writeAsString(launcher, encoding: utf8);
           await Process.start(
-            "powershell.exe",
-            [
-              "-NoProfile",
-              "-ExecutionPolicy",
-              "Bypass",
-              "-File",
-              scriptPath,
-            ],
+            "cmd.exe",
+            ["/c", "start", "", "/min", launcherPath],
             mode: ProcessStartMode.detached,
           );
         } else {
           // 目录不可写（例如 Program Files），请求 UAC 提权执行替换脚本
           final escapedScript = scriptPath.replaceAll("'", "''");
           await Process.start(
-            "powershell.exe",
+            "cmd.exe",
             [
+              "/c",
+              "powershell.exe",
               "-NoProfile",
+              "-NonInteractive",
+              "-InputFormat",
+              "None",
               "-Command",
-              "Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','$escapedScript')",
+              "Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-InputFormat','None','-ExecutionPolicy','Bypass','-File','$escapedScript'",
             ],
             mode: ProcessStartMode.detached,
           );
         }
+        // 给 cmd.exe 留出创建独立子进程的时间，避免 exit(0) 过快终止启动器
+        await Future<void>.delayed(const Duration(milliseconds: 300));
       }
 
       await _prepareForExit();
