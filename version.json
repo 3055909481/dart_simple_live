@@ -1,13 +1,13 @@
 {
-  "version": "1.0.39",
-  "tag": "v1.0.39",
-  "notes": "## v1.0.39 更新说明\n\n- 重构在线更新：支持多源检测（raw/jsDelivr/Atom/GitHub API）、国内镜像下载回退、安装包完整性校验（ZIP/EXE 文件头）、目录可写检测（UAC 提权/安装器）、失败自动回滚与取消下载\n- 修复多项安全与数据损坏问题：Bigo 本地代理 SSRF、局域网同步服务 CSRF/请求体限制、关注标签排序破坏 Hive Key、GitHub Actions 命令注入\n- 修复多项崩溃、内存与资源泄漏：实时字幕原生指针 Use-After-Free、播放器/定时器/控制器/QuickJS 泄漏、WebSocket 心跳与重连竞态、TV 端 IPTV 探测重排失效等\n- 性能优化：复用 DouyinSign QuickJS 运行时、IPTV 测速改为流式取消、消除抖音离线房间冗余请求、并行化慢接口",
+  "version": "1.0.40",
+  "tag": "v1.0.40",
+  "notes": "## v1.0.40 更新说明\n\n- 修复 `HttpClient.getJson` 误将响应转为 String 导致各平台主页报 `type 'String' is not a subtype of type 'int' of 'index'` 的问题\n- 修复 TV 端 `showFollowUser` 返回按钮 FocusNode 引用及释放问题\n- 包含 v1.0.39 的全部安全/稳定性修复与重构后的多源在线更新功能",
   "released": "2026-12-20",
   "assets": {
     "windows": {
-      "zip": "simple_live_app-1.0.39+10039-windows.zip",
-      "msix": "simple_live_app-1.0.39+10039-windows.msix"
+      "zip": "simple_live_app-1.0.40+10040-windows.zip",
+      "msix": "simple_live_app-1.0.40+10040-windows.msix"
     }
   },
-  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.39"
+  "releasePage": "https://github.com/3055909481/dart_simple_live/releases/tag/v1.0.40"
 }
